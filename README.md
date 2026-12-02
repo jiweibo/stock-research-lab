@@ -1,0 +1,284 @@
+# Stock Research Lab · 0.11.0
+
+独立的本地股票研究项目。不依赖 Raycast，不访问券商和交易账户，不生成或提交真实订单。可以用命令行管理自选、查看日线快照和 A 股/美股披露，手动同步两市日线并检查数据质量。核心 CLI 支持 Python 3.10+，建议用 Python 3.11 或 3.12 安装在线/日历依赖。只有主动取数命令会联网。冻结交易日历需要本地日历包；基于已冻结快照的回放和验证只需标准库。
+
+## 在 Mac 上快速体验
+
+解压后进入包含 `stocklab.py` 的目录，执行：
+
+```bash
+python3 stocklab.py demo
+python3 -m unittest discover -s tests -v
+```
+
+演示价格是合成数据，不代表真实历史行情。每次用独立临时数据库，不碰你的自选或已有数据库。
+
+## 建自己的自选和快照（本地 CSV）
+
+```bash
+python3 stocklab.py add US:AAPL Apple
+python3 stocklab.py add CN:000001 '平安银行'
+python3 stocklab.py list
+python3 stocklab.py import-csv my-prices.csv --source my-data --basis raw
+python3 stocklab.py snapshot --source my-data --basis raw --as-of 2025-01-07
+```
+
+CSV 用 UTF-8，字段为 `symbol,date,close,currency`。每行一只股票的一条日线收盘记录。支持 `CN:000001`、`HK:00700`、`US:AAPL`、`AU:BHP` 等格式，用文本保存标的代码以免丢失前导零。样本见 `examples/synthetic.csv`。请给不同来源独立标签，并如实指定价格口径：`raw`（未复权）、`forward-adjusted`（前复权）或 `backward-adjusted`（后复权）。同来源、口径、标的、日期重复导入时，无变化就不更新；数据更正可以覆盖同一条记录。整批校验成功才写入。默认数据库为项目下 `data/research.sqlite3`；可把 `--db 路径` 放在子命令前。移除自选不会删除行情。
+
+快照只选截至日期已出现的行情日期，并标出最新与上一条记录日期。上一条记录不保证是上一个交易日；两条不同币种不计算变动。它不做跨币种组合计算，也不按交易所日历判断新鲜度。历史查询按行情日期筛选、不是数据修订历史；不能据此声称数据在过去当时就已可用。
+
+## 可选：显式联网取 A 股过去的未复权日线
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install akshare
+python stocklab.py add CN:000001 '平安银行'
+python stocklab.py fetch-a CN:000001 --start 2025-01-01 --end 2025-01-10
+python stocklab.py snapshot --source akshare-tx --basis raw --as-of 2025-01-10
+```
+
+[AKShare](https://github.com/akfamily/akshare) 在线路径不需要 API 密钥，只有手动运行 `fetch-a` 才会发请求，最多单次 366 天跨度，拒绝中国本地未来日期；只有日历确认当天已收盘并经过 90 分钟缓冲才收当天，日历不可用时只读此前日期。供应方或网络变化可能令请求失败；不会静默改用其他来源。默认使用 AKShare 的腾讯接口（`akshare-tx`，沪深股票），因为受测 AKShare 构建已不能调用旧东方财富接口。老数据库中的 `akshare-em` 记录保持不变，仍可用 `--source akshare-em` 查看；若你的 AKShare 版本仍提供旧接口，可用 `fetch-a --provider eastmoney` 明确选择。港股、澳股和腾讯接口未覆盖的代码仍可走 CSV。
+
+## 美股未复权日线
+```bash
+STOCKLAB_AV_KEY=demo python3 stocklab.py fetch-us US:IBM
+python3 stocklab.py price-status US:IBM
+```
+
+[Alpha Vantage Daily](https://www.alphavantage.co/documentation/#daily) 官方 demo 仅用于 IBM 示例，可能是延迟样本。其他标的用自己的 `STOCKLAB_AV_KEY` 环境变量，不写入项目或数据库。标准紧凑响应最多 100 条。可用 `--start` / `--end` 筛选返回日期；这两个参数不会向上游补拉更老的记录。回测需要长历史时仍可导入独立来源的 CSV。超过额度不会自动重试。
+
+## 行情新鲜度与缺口
+
+```bash
+python3 -m pip install exchange-calendars
+python3 stocklab.py price-status
+python3 stocklab.py price-status CN:600519 --as-of 2026-04-20 --sessions 10
+python3 stocklab.py price-status US:IBM --source my-data --basis raw
+```
+
+`price-status` 全程离线。不指定标的就检查 A 股和美股自选。它按市场时区和交易日历给出最近应有的已收盘日、缓存日期、最近同步情况、检查区间及缺口；区间从最早入库日与窗口起点中较晚者开始。它不会将节假日当缺口，也不会把个股停牌等同于数据错误。今日需过收盘后 90 分钟缓冲，可能仍受供应方发布延迟影响。
+
+上海和美国分别使用 [exchange-calendars](https://github.com/gerrymanoim/exchange_calendars) 的 XSHG、XNYS；在未提供 XSHE 的版本上，深圳明确标为使用上海市场参考。其他 A 股代码（例如北交所）没有日历时显示未知，不伪造交易日。发现同一来源/口径下币种不一致时提示核对，不自动修复。缺口与同步失败分别显示。
+
+## A 股公告和美股 SEC 披露
+
+复用 v0.1 的 `data/research.sqlite3` 即可，首次取数或查看披露会自动新增两张表，不覆盖自选和行情。升级前可备份数据库，不要用 ZIP 内的空目录替换自己的数据目录。查询只处理一个明确指定的标的，不会定时拉取。
+
+### A 股：巨潮资讯（经 AKShare）
+
+先按照上面的步骤安装或更新 AKShare。示例代码仅用于演示，不是推荐。
+
+```bash
+python stocklab.py add CN:000001 '平安银行'
+python stocklab.py sync-disclosures CN:000001 --start 2025-01-01 --end 2025-01-31
+python stocklab.py disclosures CN:000001 --limit 5
+```
+
+[巨潮资讯官方披露入口](https://www.cninfo.com.cn/new/commonUrl?url=disclosure%2Flist%2Fnotice)。展示标题、披露日期、来源提供的时间（中国时间 UTC+8）、原文页或 PDF 地址。只有日期时标为「仅日期」；标题匹配的「定期报告」是初筛，不是监管分类。不保证交易所全量覆盖。AKShare 1.20.70 通过其上游适配器取数；该适配器可能使用 HTTP。正式引用前请打开 HTTPS 原文核对。
+
+### 美股：SEC EDGAR
+
+无需额外安装 Python 包或申请 API 密钥。[SEC 要求程序请求标明联系信息](https://www.sec.gov/about/webmaster-frequently-asked-questions)。下方地址是占位符，请换成你自己的联系邮箱。程序只在 SEC HTTP User-Agent 中发送，不写入数据库，不打印邮箱。已知发行人 CIK 时可指定 `--cik`，省去下载代码映射表。
+
+```bash
+python3 stocklab.py add US:AAPL Apple
+STOCKLAB_SEC_CONTACT='you@example.com' python3 stocklab.py sync-disclosures US:AAPL --cik 320193
+python3 stocklab.py disclosures US:AAPL --limit 5
+```
+
+默认筛选 10-K、10-Q、8-K、20-F、40-F、6-K 及修订；用 `--all-forms` 改为读取 recent 批次的所有表格。展示申报日期、EDGAR 接受时间（如可用，UTC）、表格类型和 SEC 原文链接。由 [SEC Submissions API](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) 取数；当前不读取旧归档分片，不能当成全历史库。接受时间不等于网站对公众展示的时间。
+
+### 看缓存和新鲜度
+
+```bash
+python3 stocklab.py disclosures
+python3 stocklab.py disclosures US:AAPL --since 2025-01-01 --limit 10
+```
+
+不指定标的时显示自选中的 A 股、美股；读取完全离线。每只标的显示最后一次同步的 UTC 时间、查询范围、结果及条数。同步失败保留旧结果；成功但返回 0 条不等于源站没有公告。每次同步默认向前 30 天，单次最多 90 天跨度。同一文件重复同步不会产生重复记录，也不会因为查了较窄范围而删除旧记录。历史缓存不是某个历史时点可用性的证明。
+
+## A 股 / 美股自选日报（离线）
+
+```bash
+# 可选但建议安装；否则仍可看披露，行情无法确认相邻交易日。
+python3 -m pip install exchange-calendars
+
+# 只预览，不改数据库，不消耗披露记录
+python3 stocklab.py daily-report
+
+# 生成新文件并记录本次披露，之后同标的同源同文档不会重复
+python3 stocklab.py daily-report --output "reports/$(date +%Y-%m-%d-%H%M%S).md"
+
+# 使用自定义 CSV 来源、设置异动阈值为 3%
+python3 stocklab.py daily-report --cn-source my-cn --us-source my-us --threshold 3
+```
+
+若升级时把新版解压到另一个目录，用 `python3 stocklab.py --db /原项目/data/research.sqlite3 daily-report` 指向原库，预览后再加 `--output`。第一次保存只新增日报跟踪表，不覆盖自选、行情或披露表。保存拒绝覆盖既有文件，需用本地支持硬链接的文件系统；写出失败不会推进已读进度。若文件已写出而数据库提交未确认，程序会提示，下一次可能重报（不会悄悄漏掉）。日报含本地自选名称，生成后保存在指定位置，不外发。
+
+- **行情**：两市各用本地交易日历（含收盘后 90 分钟缓冲）。默认来源同 v0.3；两条收盘记录须相邻、同源、同口径、同币种。最新或前一交易日缺数据则不计算；不会用旧收盘替代。原始未复权波动绝对值达到 35% 时只列为待核对，不上榜。它不自动判断或调整拆股、分红，低于阈值的公司行动也仍可能影响未复权涨跌。
+- **披露**：每只标的首次默认列近 7 个市场本地自然日（`--first-days 1–90`）；已缓存的旧披露作为去重基线。之后只列尚未写入过的披露，后同步到的旧披露会标注。SEC 官方申报日和接收时间分别显示；有接收时间的记录可能在官方申报日前已可见于缓存。可查看原文链接。
+- **覆盖**：日报不联网。它区分从未同步、上次日报后未同步、同步失败、查询窗口未覆盖。本地没有新增记录不代表市场没披露。本期先手动运行已有的行情和披露同步命令，再生成日报。示例见 `examples/daily-report-synthetic.md`。
+
+## 日线趋势回测 v0.5（仅研究模拟）
+
+用随包合成样例跑通两市，不碰自选库：
+
+```bash
+python3 -m pip install exchange-calendars
+work="$(mktemp -d)"
+python3 stocklab.py --db "$work/demo.sqlite3" import-csv examples/backtest-synthetic.csv --source synthetic --basis raw
+python3 stocklab.py --db "$work/demo.sqlite3" backtest US:IBM --source synthetic \
+  --start 2025-07-01 --split 2025-07-08 --end 2025-07-11 --lookback 2 \
+  --output "$work/us-result.json"
+python3 stocklab.py --db "$work/demo.sqlite3" backtest CN:600519 --source synthetic \
+  --start 2025-07-01 --split 2025-07-08 --end 2025-07-11 --lookback 2 \
+  --blocks examples/backtest-blocks-cn.csv --output "$work/cn-result.json"
+```
+
+跑自己的数据时，指定已同步或已导入的未复权数据和真实日期范围，可省略 `--source` 选市场默认源。只读 SQLite，不需要先把股票加到自选；每次单标的单币种，不做跨市场组合或汇率换算。历史数据须覆盖整个区间，遇到缺日、跨币种或大幅未复权跳变（≥35%）直接停下，不用更早的价格凑成交。日历沿用上面的 XSHG/XSHE（不可用时提示沪市参考）和 XNYS；不支持的交易所或日历覆盖不足时不回测。
+
+- **模型**：只做多或空仓。收盘价高于 N 日均线，尝试持有；否则尝试空仓。收盘后才生成信号，最多在下一交易日收盘模拟一次，未成则由下一收盘信号重新决定。该模型不用次日开盘价，也不在信号当日或同一天反手。买入持有在同一段均线首次可计算后才发出首次买入信号，使用同样的费用、滑点和阻挡条件。
+- **样本外**：`--split` 及之后的首个交易日为样本外起点。双方每段重新以现金开始（不继承持仓或挂单），样本外可用更早已经发生的价格算均线。样本内至少 N+1 个交易日，样本外至少 2 个。程序不优化参数；反复看样本外再改参数会失去这一验证意义。
+- **模拟成本**：默认资金 100,000 本币，A 股和美股的模拟整手分别假设 100 股、1 股，用 `--lot` 可改。默认手续费和滑点各 5 基点（0.05%），可设 `--fee-bps`、`--sell-fee-bps`、`--min-fee`、`--slippage-bps`。费用为「按成交额算的手续费与最低手续费取高者」再加卖出额外费用，按分向上取整。全部是模型参数，不代表券商费率、税率或交易所规则。
+- **限制与输出**：可传 `--blocks` CSV（列 `date,buy,sell`，0 禁止、1 允许），例如指定有收盘价但当日不能买入或卖出。不传时假设下个收盘可交易；程序不会从收盘价推断涨跌停、停牌、卖空、成交量和流动性。无分红再投资、拆股自动处理或现金利息，不能当作总回报或实盘成交验证。期末按收盘估值，不强制卖出。终端显示收益、最大回撤和累计成交额/起始本金；JSON 增加逐日净值、费用、滑点估计、成交及被阻挡的尝试。金额在 JSON 中用字符串保存以保留精度；文件不会覆盖已有文件。
+
+## 本地模拟交易账本 v0.6
+
+```bash
+python3 -m pip install exchange-calendars
+bash scripts/paper-demo.sh   # 合成资金和价格，两市示例，结束后清理临时库
+```
+
+自己做模拟时，下面的命令把流水写进当前目录下独立的 `paper.sqlite3`，不动行情库。如果省略 `--paper-db`，默认用项目下的 `data/paper.sqlite3`。先初始化一次；已存在的文件不会覆盖。`--paper-db` 要放在 `paper` 后、具体操作前。
+
+```bash
+python3 stocklab.py paper --paper-db ./paper.sqlite3 init
+python3 stocklab.py paper --paper-db ./paper.sqlite3 fund USD 1000 --request-id usd-funds
+python3 stocklab.py paper --paper-db ./paper.sqlite3 order ex-1 US:IBM buy 10 \
+  --limit 10 --fee-cap 2 --day 2026-09-30 --request-id ex-1-create
+python3 stocklab.py paper --paper-db ./paper.sqlite3 fill ex-1 4 \
+  --price 9.5 --fee 1 --day 2026-09-30 --request-id ex-1-fill-a
+python3 stocklab.py paper --paper-db ./paper.sqlite3 cancel ex-1 \
+  --day 2026-09-30 --request-id ex-1-cancel
+python3 stocklab.py paper --paper-db ./paper.sqlite3 status --json
+python3 stocklab.py paper --paper-db ./paper.sqlite3 reconcile
+```
+
+- **资金和限价单**：CNY 对应 A 股，USD 对应美股，不换汇、不透支、不裸卖空。买单按未成交数量×限价和剩余费用预算冻结资金，卖单冻结可卖股数。部分成交按输入的价、量、费用扣账，成交累计费用不能超过 `--fee-cap`；撤单只解除未成交部分，已成交部分不动。没有自动成交、券商凭证、真钱入金或订单发送。
+- **重试与对账**：订单有独立编号，每次操作也需唯一的 `--request-id`。安全重试须用原编号和相同参数；同号不同参数会拒绝。SQLite 把流水和校验检查点一并提交。用 `events --limit 30` 看最近流水（整数金额为本币万分之一），用 `reconcile --expect snapshot.json` 对比独立预期的资金和仓位。快照可用 `examples/paper-expected-synthetic.json` 的格式，也接受完整的 `status --json` 输出。内部重放可发现流水被修改或尾部丢失，不是防恶意篡改证明，也不等同券商对账。
+- **两市模拟日期**：各市场日期只能向前。订单、成交、撤销及 `advance CN --day YYYY-MM-DD --request-id 新编号` 需发行市场日历确认（深圳日历缺失时用沪市参考；美股用 XNYS 参考）。`advance` 推进模拟时钟但不产生交易。模型只锁定 A 股当日新增的股数，不锁旧仓；下一模拟交易日解锁。验收覆盖[上交所 2026 年国庆休市窗口](https://www.sse.com.cn/disclosure/dealinstruc/closed/c/c_20251222_10802510.shtml)。美股不做同样的股数锁；[SEC 的现金账户示例](https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins/updated-9)也区分全额现金购买证券和再使用未交割卖出资金的情况。本账本将模拟卖出款即时计入余额，**不模拟真实资金交割、账户限制、整手/最小报价、停牌或涨跌停**，不可当作券商规则校验。日历只做日期级参考，不判断实际盘中时段或个股可交易状态。
+
+## 持仓成本、盈亏与 CSV 对账 v0.7
+
+直接用 `--paper-db` 指向 v0.6 的原账本，无需迁移或重新入账。新版从已核对的原模拟成交重放成本；查询、核对和导出均只读账本。旧版 `reconciliation_snapshot` 与 `reconcile --expect` 格式仍可用。
+
+```bash
+python3 stocklab.py paper --paper-db ./paper.sqlite3 pnl
+python3 stocklab.py paper --paper-db ./paper.sqlite3 export --table fills --output ./fills.csv
+python3 stocklab.py paper --paper-db ./paper.sqlite3 export --output ./paper-audit.zip
+python3 stocklab.py paper --paper-db ./paper.sqlite3 reconcile --expect ./expected.json
+```
+
+- **成本与盈亏**：按首次模拟成交入库顺序逐批 FIFO（先买先卖），买入费用入成本，卖出费用从收入扣除。部分卖出时按原批次成本累计按比例分摊到本币万分之一，余量随剩余仓位留存，最后卖完清零。每股成本是显示用的四位小数。已平仓标的仍保留已实现盈亏；人民币和美元分列，不折算。采用研究用口径，不是税务成本，不含分红、公司行动或未实现盈亏。
+- **对账**：重放同时检查 FIFO 批次股数与持仓、以及各币种「现金 + 持仓成本 = 累计模拟入金 + 已实现盈亏」。独立预期文件可在原 `cash`、`positions` 上增加 `cost_basis`（标的到金额字符串）和 `realized_pnl`（CNY 与 USD，可为负）。格式见 `examples/paper-cost-expected-synthetic.json`。
+- **导出**：整包含现金、持仓、订单、成交、未卖出批次、卖出与买入批次配对 6 张 UTF-8 CSV，另含标注流水序号、校验值与表行数的 `manifest.json`。单表用 `--table cash|positions|orders|fills|lots|matches` 输出 CSV，导出不会覆盖既有文件。`fills.csv` 中 `cost_basis` 为买入新增或卖出冲销的成本，`cash_change` 是带正负号的净现金变动，买入行的 `realized_pnl` 留空。用 `buy_seq`、`sell_seq` 在匹配表追溯原成交。仍是本地模拟，不连接券商。
+
+用 `bash scripts/paper-cost-demo.sh` 可在临时账本体验两市的盈利、亏损、对账和导出（需要安装 `exchange-calendars`）。
+
+## 模拟持仓估值与未实现盈亏 v0.8
+
+```bash
+# 用默认行情库与模拟账本
+python3 stocklab.py paper value
+
+# 自定义账本、行情库和行情来源；两库都只读，无需迁移
+python3 stocklab.py paper --paper-db ./paper.sqlite3 value \
+  --prices-db ./research.sqlite3 --cn-source akshare-tx --us-source alpha-vantage --json
+```
+
+- **价格口径**：当前模拟持仓按选定来源的未复权日线估值，一市场一来源。不会联网、混用其它来源、复权价格或币种。`--prices-db` 默认是项目行情库 `data/research.sqlite3`，默认库尚未创建也可看持仓成本；显式指定路径但不存在会报错。
+- **报价新鲜度**：分交易所确定已收盘日，沿用收盘后 90 分钟的发布缓冲。假日和未完成的日线即使已缓存也不会拿来估值。报告显示应到日、报价所属日、来源和缓存写入时间；写入时间不等于官方发布时间。缺新价时可看最近 90 个自然日内的旧价作参考，但不计入估值。日历未知、币种不符、价格无效、相邻未复权日线跳变达 35%、报价早于最近一笔模拟成交等也不会计值。这个跳变检查不能确认拆股或检测所有公司行动。
+- **金额与覆盖**：市值 = 股数 × 收盘价，四舍五入到本币万分之一；未实现盈亏 = 市值 − 剩余 FIFO 成本（已含模拟买入费用，不估算潜在卖出费用）。CNY、USD 各自统计。某币种只要有任一持仓未估价，就不出账户总值；仍显示未估价的账面成本及已估价持仓小计。没有把旧报价、缺报价或成本当成当前市值。
+- **时点限制**：仅估当前模拟账本，不提供历史 `--as-of`。如果账本推进到了某市场未来日期，拒绝把未来仓位与今天价格混算。用 `--json` 可查看同一份结果的流水序号、哈希、覆盖和逐仓状态。与 v0.7 的对账及 CSV 输出互不影响。
+
+可运行 `python3 scripts/paper-value-demo.py` 用临时库、合成报价和固定演示时间验证两市场景，需要安装 `exchange-calendars`。纽交所 2026 年感恩节次日提前收盘的回归参照 [NYSE 官方交易日历](https://www.nyse.com/trade/hours-calendars)。
+
+## 只读风险概览 v0.9
+
+```bash
+python3 stocklab.py paper risk
+python3 stocklab.py paper --paper-db ./paper.sqlite3 risk \
+  --prices-db ./research.sqlite3 --cn-source akshare-tx --us-source alpha-vantage --top 5 --json
+```
+
+和 `paper value` 读同一个时点、同一份账本流水和行情规则。人民币和美元独立报告，不联网、不更改数据库、不下单、不触发通知。
+
+- **现金**：列出余额、预留（未完成买单）和可用现金。估价完整且总值大于零时，才计算总现金和可用现金各占账户总值的比例。纯现金账户可显示 100%，空账户的分母为零则不显示比例。
+- **集中度**：在该币种的持仓全部估价且股票市值大于零时，按单股市值列出前 N 只（默认 3，可设 1–20），每只各自占股票市值和占「现金 + 股票市值」的比例；排名并列时按代码排序。报价不全时不计算全账户集中度、现金比例或账户总值，只显示已估价持仓市值小计。
+- **报价覆盖**：列出未估价标的、状态原因、报价日和应到日。未估价仓位占比按标的数算，未估价账面成本占比按 FIFO 账面成本算，**都不等于缺失的市值占比**。比例保留两位小数，分别四舍五入；没有分母时显示空值（JSON `null`）。
+
+运行 `python3 scripts/paper-value-demo.py` 可一起验收估值和风险概览（需要 `exchange-calendars`），只用临时库和合成样例。
+
+## 时间点研究快照与可复现回测 v0.10
+
+先跑随包合成示例（需要 `exchange-calendars` 来冻结交易日，不联网）：
+
+```bash
+bash scripts/research-demo.sh
+```
+
+自己试跑：
+
+```bash
+work="$(mktemp -d)"
+python3 stocklab.py research freeze --input examples/research-pit-synthetic.json \
+  --instrument us-demo-01 --source synthetic --listing-source synthetic \
+  --start 2025-07-01 --end 2025-07-11 --output "$work/snapshot.json"
+python3 stocklab.py research inspect --snapshot "$work/snapshot.json" --day 2025-07-08 --at 2025-07-08T20:00:00Z
+python3 stocklab.py research replay --snapshot "$work/snapshot.json" --split 2025-07-10 \
+  --lookback 2 --output "$work/run.json"
+python3 stocklab.py research verify-run --snapshot "$work/snapshot.json" --run "$work/run.json"
+```
+
+- **输入**：独立 JSON 研究数据，不读写原行情库或模拟账本。一个稳定证券 ID 对应可以变更的历史代码；每条历史代码、未复权日线、财务事实和公司行动都要有来源和带时区的 `available_at`，不是把报告期或下载日期假装成发布时间。代码有效区间左闭右开；更正保留新版本。现有 CSV 或披露缓存不会自动升级为可信历史时点数据。格式及字段见 `examples/research-pit-synthetic.json`。
+- **不看未来**：冻结交易日及收盘时刻；每日只采用当日收盘到「收盘 + 90 分钟」之间已可用的最新报价版本。之后到的修订不会倒灌，也不回溯改写这条研究价格序列。财务事实与历史代码可以按 `inspect --at` 查看当时可见版本；当前均线策略不使用财务指标。缺日线、上市代码不唯一或跨退市缺口时拒跑，未对退市清算或历史指数成份建模。
+- **公司行动**：从一个指定来源读拆股和每股现金分红（`--action-source` 默认同报价源）。除权后的总回报指数仅用于策略信号；模拟成交仍用下一交易日的未复权收盘价。拆股调整实际模拟股数；除息日用进场前持仓确认应收，派息日才进可用现金，未支付的应收计入估算净值。无碎股处理、税费或红利再投资；不猜测同日拆股和分红顺序，也拒绝除权日收盘后才可用的公司行动。
+- **复跑与审计**：报告包含数据哈希、引擎版本及源码哈希、参数、逐日使用的报价及时间、成交、净值和公司行动流水。同一快照用同版代码可离线复跑，复跑无需再安装日历库；`verify-run` 对比完整结果。哈希是变更检测，不证明输入数据真实。样例验证的是软件行为，不是策略收益或实盘可执行性。
+
+## 验收（Mac / Linux）
+
+```bash
+bash scripts/verify.sh
+# 使用已安装 AKShare 和 exchange-calendars 的 Python；真实请求须显式启用：
+bash scripts/verify.sh --live-cn --live-us
+# 设置 STOCKLAB_SEC_CONTACT 为自己的联系邮箱之后：
+bash scripts/verify.sh --live-sec
+```
+
+v0.3 云端实测：腾讯返回 3 条贵州茅台日线、巨潮返回同一时间段的 24 条公告、Alpha Vantage 官方 demo 返回 100 条 IBM 日线。v0.4 日报离线验收不做真实接口请求；真实 SEC 调用、自有美股密钥及 MacBook 仍待验证。
+
+验收脚本只使用临时数据库，不覆盖已有行情，不安装包，不接券商。离线脚本默认不发任何请求；测试使用 Mock，未装日历库时跳过真实交易日历用例。同步限流、SEC 403、巨潮超过 35 秒都会提示原因并保留缓存。模拟账本使用独立临时库验收，不接券商或下实盘订单。
+
+## v0.11：A 股 / 美股多资产组合回放
+
+v0.10 的单标的 `research` 不变。新的 `portfolio` 读取同样的时点数据格式（未复权价格、上市代码历史、公司行动），将组合参数和各市场本地交易日历一同冻结。在每个市场分别估值、生成调仓计划和模拟成交；同一市场多个标的共享现金，人民币和美元严格分账，没有隐式换汇或合并净值。
+
+```bash
+# 新建快照需要日历包，复跑和验证则只需 Python 标准库与冻结快照。
+python3 -m pip install 'exchange-calendars==4.13.4'
+bash scripts/portfolio-demo.sh
+
+# 若需保留产物，改用这些命令，文件名须未被占用：
+python3 stocklab.py portfolio freeze --input examples/portfolio-synthetic.json \
+  --plan examples/portfolio-plan-synthetic.json --output my-portfolio.snapshot.json
+python3 -S stocklab.py portfolio replay --snapshot my-portfolio.snapshot.json \
+  --output my-portfolio.run.json
+python3 -S stocklab.py portfolio verify-run --snapshot my-portfolio.snapshot.json \
+  --run my-portfolio.run.json
+```
+
+- **参数：** `books.CN` / `books.US` 任选其一或两者。每个账本有起始资金、按证券稳定 ID 填写的目标权重（总和不超过 1）、每隔多少个本地交易日调仓、费用和滑点。未分配权重保留现金。`sma_lookback=0` 使用固定权重；填写 2–250 时，只有含已知公司行动的收益指数严格高于该均线的标的保留原权重。失去的权重不重新分给其他资产。
+- **决策与成交：** 本地收盘后 90 分钟冻结可用行情，决策只使用该账本数据。固定目标股数按决策价生成；下一本地交易日才按该日收盘价加滑点模拟成交，卖出先处理、买入按稳定 ID 排序并受共同现金约束。禁止成交与资金不足的未成交部分到期，不自动续单；下一次调仓可产生新意图。用 `blocks` 明确标注某证券、某交易日、某方向禁止成交。缺少本地日线或有效历史代码时直接拒绝回放，不拿旧收盘价成交。
+- **现金和持仓：** USD 模型只用已结算现金买入，卖出款先进入待结算并计入净值。可在 `settlement_days` 填经过核对的窗口内结算日期；留空（JSON `null`）时用下一冻结交易日作模型代理，不当作券商规则。窗口最后一次估值尚未结算或无法确认窗口内结算日的款项保留为应收。CNY 模型卖出所得立即计为模拟购买力，不代表可取现金。已持股拆股和现金分红可追溯；拆股使旧数量意图失效，碎股和不明确的公司行动拒绝估算。
+- **验收和限制：** 输出含决策时点、标的权重/目标、行情版本 ID、成交/未成交原因、现金、待结算款、分红应收、持仓、净值、费用和最大回撤。使用简化整手（A 股 100、美股 1）；未建模完整交易所规则、涨跌停撮合、停牌状态来源、盘口流动性、券商真实购买力或税务。收盘价仅为模拟代理，不保证可成交。示例所有价格均为合成数据。没有券商接口或实盘下单；下一阶段为模拟订单生命周期、风控和对账。

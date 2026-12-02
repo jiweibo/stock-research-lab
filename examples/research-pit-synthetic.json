@@ -1,0 +1,231 @@
+{
+  "schema_version": 1,
+  "instruments": [
+    {
+      "id": "us-demo-01",
+      "market": "US",
+      "currency": "USD",
+      "calendar_symbol": "US:DEMO"
+    },
+    {
+      "id": "cn-demo-01",
+      "market": "CN",
+      "currency": "CNY",
+      "calendar_symbol": "CN:600519"
+    }
+  ],
+  "listings": [
+    {
+      "instrument_id": "us-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-06-01T00:00:00Z",
+      "listing_id": "orig",
+      "symbol": "US:OLD",
+      "from_day": "2025-06-01",
+      "until_day": null
+    },
+    {
+      "instrument_id": "us-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-07T12:00:00Z",
+      "listing_id": "orig",
+      "symbol": "US:OLD",
+      "from_day": "2025-06-01",
+      "until_day": "2025-07-08"
+    },
+    {
+      "instrument_id": "us-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-07T12:00:00Z",
+      "listing_id": "new",
+      "symbol": "US:DEMO",
+      "from_day": "2025-07-08",
+      "until_day": null
+    },
+    {
+      "instrument_id": "cn-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-06-01T00:00:00Z",
+      "listing_id": "orig",
+      "symbol": "CN:600519",
+      "from_day": "2025-06-01",
+      "until_day": null
+    }
+  ],
+  "prices": [
+    {
+      "instrument_id": "us-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-01T20:15:00+00:00",
+      "day": "2025-07-01",
+      "close": "90"
+    },
+    {
+      "instrument_id": "us-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-02T20:15:00+00:00",
+      "day": "2025-07-02",
+      "close": "100"
+    },
+    {
+      "instrument_id": "us-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-03T17:15:00+00:00",
+      "day": "2025-07-03",
+      "close": "105"
+    },
+    {
+      "instrument_id": "us-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-07T20:15:00+00:00",
+      "day": "2025-07-07",
+      "close": "53"
+    },
+    {
+      "instrument_id": "us-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-08T20:15:00+00:00",
+      "day": "2025-07-08",
+      "close": "52"
+    },
+    {
+      "instrument_id": "us-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-09T20:15:00+00:00",
+      "day": "2025-07-09",
+      "close": "54"
+    },
+    {
+      "instrument_id": "us-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-10T20:15:00+00:00",
+      "day": "2025-07-10",
+      "close": "55"
+    },
+    {
+      "instrument_id": "us-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-11T20:15:00+00:00",
+      "day": "2025-07-11",
+      "close": "56"
+    },
+    {
+      "instrument_id": "cn-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-01T07:15:00+00:00",
+      "day": "2025-07-01",
+      "close": "10"
+    },
+    {
+      "instrument_id": "cn-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-02T07:15:00+00:00",
+      "day": "2025-07-02",
+      "close": "11"
+    },
+    {
+      "instrument_id": "cn-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-03T07:15:00+00:00",
+      "day": "2025-07-03",
+      "close": "12"
+    },
+    {
+      "instrument_id": "cn-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-04T07:15:00+00:00",
+      "day": "2025-07-04",
+      "close": "11"
+    },
+    {
+      "instrument_id": "cn-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-07T07:15:00+00:00",
+      "day": "2025-07-07",
+      "close": "12"
+    },
+    {
+      "instrument_id": "cn-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-08T07:15:00+00:00",
+      "day": "2025-07-08",
+      "close": "13"
+    },
+    {
+      "instrument_id": "cn-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-09T07:15:00+00:00",
+      "day": "2025-07-09",
+      "close": "14"
+    },
+    {
+      "instrument_id": "cn-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-10T07:15:00+00:00",
+      "day": "2025-07-10",
+      "close": "15"
+    },
+    {
+      "instrument_id": "cn-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-11T07:15:00+00:00",
+      "day": "2025-07-11",
+      "close": "16"
+    },
+    {
+      "instrument_id": "us-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-03T23:00:00Z",
+      "day": "2025-07-03",
+      "close": "109"
+    }
+  ],
+  "facts": [
+    {
+      "instrument_id": "us-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-03T22:00:00Z",
+      "period_end": "2025-06-30",
+      "metric": "revenue",
+      "value": "123"
+    },
+    {
+      "instrument_id": "cn-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-03T22:00:00Z",
+      "period_end": "2025-06-30",
+      "metric": "revenue",
+      "value": "123"
+    },
+    {
+      "instrument_id": "us-demo-01",
+      "source": "synthetic",
+      "available_at": "2025-07-09T22:00:00Z",
+      "period_end": "2025-06-30",
+      "metric": "revenue",
+      "value": "125"
+    }
+  ],
+  "actions": [
+    {
+      "instrument_id": "us-demo-01",
+      "id": "s1",
+      "kind": "split",
+      "effective_day": "2025-07-07",
+      "source": "synthetic",
+      "available_at": "2025-07-03T22:00:00Z",
+      "numerator": 2,
+      "denominator": 1
+    },
+    {
+      "instrument_id": "us-demo-01",
+      "id": "d1",
+      "kind": "cash_dividend",
+      "effective_day": "2025-07-08",
+      "source": "synthetic",
+      "available_at": "2025-07-03T22:00:00Z",
+      "cash_per_share": "1",
+      "pay_day": "2025-07-09"
+    }
+  ]
+}

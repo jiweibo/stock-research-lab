@@ -1,0 +1,281 @@
+{
+  "schema_version": 1,
+  "instruments": [
+    {
+      "id": "cn-demo-a",
+      "market": "CN",
+      "currency": "CNY",
+      "calendar_symbol": "CN:600001"
+    },
+    {
+      "id": "cn-demo-b",
+      "market": "CN",
+      "currency": "CNY",
+      "calendar_symbol": "CN:600002"
+    },
+    {
+      "id": "us-demo-a",
+      "market": "US",
+      "currency": "USD",
+      "calendar_symbol": "US:DEMOA"
+    },
+    {
+      "id": "us-demo-b",
+      "market": "US",
+      "currency": "USD",
+      "calendar_symbol": "US:DEMOB"
+    }
+  ],
+  "listings": [
+    {
+      "instrument_id": "cn-demo-a",
+      "source": "synthetic",
+      "listing_id": "cn-demo-a",
+      "symbol": "CN:600001",
+      "from_day": "2026-06-01",
+      "until_day": null,
+      "available_at": "2026-06-01T00:00:00Z"
+    },
+    {
+      "instrument_id": "cn-demo-b",
+      "source": "synthetic",
+      "listing_id": "cn-demo-b",
+      "symbol": "CN:600002",
+      "from_day": "2026-06-01",
+      "until_day": null,
+      "available_at": "2026-06-01T00:00:00Z"
+    },
+    {
+      "instrument_id": "us-demo-a",
+      "source": "synthetic",
+      "listing_id": "us-demo-a",
+      "symbol": "US:DEMOA",
+      "from_day": "2026-06-01",
+      "until_day": null,
+      "available_at": "2026-06-01T00:00:00Z"
+    },
+    {
+      "instrument_id": "us-demo-b",
+      "source": "synthetic",
+      "listing_id": "us-demo-b",
+      "symbol": "US:DEMOB",
+      "from_day": "2026-06-01",
+      "until_day": null,
+      "available_at": "2026-06-01T00:00:00Z"
+    }
+  ],
+  "prices": [
+    {
+      "instrument_id": "cn-demo-a",
+      "source": "synthetic",
+      "day": "2026-06-29",
+      "close": "10",
+      "available_at": "2026-06-29T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-a",
+      "source": "synthetic",
+      "day": "2026-06-30",
+      "close": "10",
+      "available_at": "2026-06-30T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-a",
+      "source": "synthetic",
+      "day": "2026-07-01",
+      "close": "10",
+      "available_at": "2026-07-01T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-a",
+      "source": "synthetic",
+      "day": "2026-07-02",
+      "close": "10",
+      "available_at": "2026-07-02T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-a",
+      "source": "synthetic",
+      "day": "2026-07-03",
+      "close": "10",
+      "available_at": "2026-07-03T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-a",
+      "source": "synthetic",
+      "day": "2026-07-06",
+      "close": "10",
+      "available_at": "2026-07-06T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-a",
+      "source": "synthetic",
+      "day": "2026-07-07",
+      "close": "10",
+      "available_at": "2026-07-07T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-a",
+      "source": "synthetic",
+      "day": "2026-07-08",
+      "close": "10",
+      "available_at": "2026-07-08T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-b",
+      "source": "synthetic",
+      "day": "2026-06-29",
+      "close": "20",
+      "available_at": "2026-06-29T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-b",
+      "source": "synthetic",
+      "day": "2026-06-30",
+      "close": "20",
+      "available_at": "2026-06-30T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-b",
+      "source": "synthetic",
+      "day": "2026-07-01",
+      "close": "20",
+      "available_at": "2026-07-01T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-b",
+      "source": "synthetic",
+      "day": "2026-07-02",
+      "close": "20",
+      "available_at": "2026-07-02T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-b",
+      "source": "synthetic",
+      "day": "2026-07-03",
+      "close": "20",
+      "available_at": "2026-07-03T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-b",
+      "source": "synthetic",
+      "day": "2026-07-06",
+      "close": "20",
+      "available_at": "2026-07-06T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-b",
+      "source": "synthetic",
+      "day": "2026-07-07",
+      "close": "20",
+      "available_at": "2026-07-07T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "cn-demo-b",
+      "source": "synthetic",
+      "day": "2026-07-08",
+      "close": "20",
+      "available_at": "2026-07-08T07:15:00+00:00"
+    },
+    {
+      "instrument_id": "us-demo-a",
+      "source": "synthetic",
+      "day": "2026-06-29",
+      "close": "9",
+      "available_at": "2026-06-29T20:15:00+00:00"
+    },
+    {
+      "instrument_id": "us-demo-a",
+      "source": "synthetic",
+      "day": "2026-06-30",
+      "close": "10",
+      "available_at": "2026-06-30T20:15:00+00:00"
+    },
+    {
+      "instrument_id": "us-demo-a",
+      "source": "synthetic",
+      "day": "2026-07-01",
+      "close": "9",
+      "available_at": "2026-07-01T20:15:00+00:00"
+    },
+    {
+      "instrument_id": "us-demo-a",
+      "source": "synthetic",
+      "day": "2026-07-02",
+      "close": "10",
+      "available_at": "2026-07-02T20:15:00+00:00"
+    },
+    {
+      "instrument_id": "us-demo-a",
+      "source": "synthetic",
+      "day": "2026-07-06",
+      "close": "10",
+      "available_at": "2026-07-06T20:15:00+00:00"
+    },
+    {
+      "instrument_id": "us-demo-a",
+      "source": "synthetic",
+      "day": "2026-07-07",
+      "close": "10",
+      "available_at": "2026-07-07T20:15:00+00:00"
+    },
+    {
+      "instrument_id": "us-demo-a",
+      "source": "synthetic",
+      "day": "2026-07-08",
+      "close": "10",
+      "available_at": "2026-07-08T20:15:00+00:00"
+    },
+    {
+      "instrument_id": "us-demo-b",
+      "source": "synthetic",
+      "day": "2026-06-29",
+      "close": "10",
+      "available_at": "2026-06-29T20:15:00+00:00"
+    },
+    {
+      "instrument_id": "us-demo-b",
+      "source": "synthetic",
+      "day": "2026-06-30",
+      "close": "10",
+      "available_at": "2026-06-30T20:15:00+00:00"
+    },
+    {
+      "instrument_id": "us-demo-b",
+      "source": "synthetic",
+      "day": "2026-07-01",
+      "close": "10",
+      "available_at": "2026-07-01T20:15:00+00:00"
+    },
+    {
+      "instrument_id": "us-demo-b",
+      "source": "synthetic",
+      "day": "2026-07-02",
+      "close": "10",
+      "available_at": "2026-07-02T20:15:00+00:00"
+    },
+    {
+      "instrument_id": "us-demo-b",
+      "source": "synthetic",
+      "day": "2026-07-06",
+      "close": "10",
+      "available_at": "2026-07-06T20:15:00+00:00"
+    },
+    {
+      "instrument_id": "us-demo-b",
+      "source": "synthetic",
+      "day": "2026-07-07",
+      "close": "10",
+      "available_at": "2026-07-07T20:15:00+00:00"
+    },
+    {
+      "instrument_id": "us-demo-b",
+      "source": "synthetic",
+      "day": "2026-07-08",
+      "close": "10",
+      "available_at": "2026-07-08T20:15:00+00:00"
+    }
+  ],
+  "facts": [],
+  "actions": []
+}
