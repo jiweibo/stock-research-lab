@@ -1,0 +1,159 @@
+{
+  "schema": 1,
+  "account_alias": "SYNTH-US",
+  "environment": "synthetic",
+  "started_at": "2026-09-30T14:00:00Z",
+  "ended_at": "2026-09-30T14:00:15Z",
+  "order_links": {
+    "o1": "812345678"
+  },
+  "events": [
+    {
+      "at": "2026-09-30T14:00:00Z",
+      "kind": "request",
+      "channel": "open_orders",
+      "request_id": "open-snapshot"
+    },
+    {
+      "at": "2026-09-30T14:00:00Z",
+      "kind": "request",
+      "channel": "completed_orders",
+      "request_id": "completed-snapshot"
+    },
+    {
+      "at": "2026-09-30T14:00:00Z",
+      "kind": "request",
+      "channel": "executions",
+      "request_id": "9101"
+    },
+    {
+      "at": "2026-09-30T14:00:00Z",
+      "kind": "request",
+      "channel": "fees",
+      "request_id": "async-fees"
+    },
+    {
+      "at": "2026-09-30T14:00:00Z",
+      "kind": "request",
+      "channel": "summary",
+      "request_id": "9102"
+    },
+    {
+      "at": "2026-09-30T14:00:00Z",
+      "kind": "request",
+      "channel": "positions",
+      "request_id": "positions-snapshot"
+    },
+    {
+      "at": "2026-09-30T14:00:00Z",
+      "kind": "request",
+      "channel": "order_status",
+      "request_id": "async-status"
+    },
+    {
+      "at": "2026-09-30T14:00:01Z",
+      "kind": "row",
+      "channel": "summary",
+      "request_id": "9102",
+      "payload": {
+        "tag": "SettledCash",
+        "currency": "USD",
+        "value": "1600"
+      }
+    },
+    {
+      "at": "2026-09-30T14:00:02Z",
+      "kind": "end",
+      "channel": "summary",
+      "request_id": "9102"
+    },
+    {
+      "at": "2026-09-30T14:00:02Z",
+      "kind": "row",
+      "channel": "positions",
+      "request_id": "positions-snapshot",
+      "payload": {
+        "symbol": "US:DEMO",
+        "qty": 40
+      }
+    },
+    {
+      "at": "2026-09-30T14:00:03Z",
+      "kind": "end",
+      "channel": "positions",
+      "request_id": "positions-snapshot"
+    },
+    {
+      "at": "2026-09-30T14:00:04Z",
+      "kind": "end",
+      "channel": "open_orders",
+      "request_id": "open-snapshot"
+    },
+    {
+      "at": "2026-09-30T14:00:04Z",
+      "kind": "row",
+      "channel": "completed_orders",
+      "request_id": "completed-snapshot",
+      "payload": {
+        "perm_id": "812345678",
+        "symbol": "US:DEMO",
+        "side": "BUY",
+        "qty": 100,
+        "limit": "11",
+        "filled_qty": 60,
+        "status": "Cancelled"
+      }
+    },
+    {
+      "at": "2026-09-30T14:00:05Z",
+      "kind": "end",
+      "channel": "completed_orders",
+      "request_id": "completed-snapshot"
+    },
+    {
+      "at": "2026-09-30T14:00:06Z",
+      "kind": "row",
+      "channel": "fees",
+      "request_id": "async-fees",
+      "payload": {
+        "exec_id": "a.1",
+        "currency": "USD",
+        "amount": "0.40"
+      }
+    },
+    {
+      "at": "2026-09-30T14:00:07Z",
+      "kind": "row",
+      "channel": "executions",
+      "request_id": "9101",
+      "payload": {
+        "exec_id": "a.1",
+        "perm_id": "812345678",
+        "symbol": "US:DEMO",
+        "side": "BUY",
+        "qty": 40,
+        "price": "10"
+      }
+    },
+    {
+      "at": "2026-09-30T14:00:08Z",
+      "kind": "row",
+      "channel": "executions",
+      "request_id": "9101",
+      "payload": {
+        "exec_id": "b.1",
+        "perm_id": "812345678",
+        "symbol": "US:DEMO",
+        "side": "BUY",
+        "qty": 20,
+        "price": "11"
+      }
+    },
+    {
+      "at": "2026-09-30T14:00:09Z",
+      "kind": "end",
+      "channel": "executions",
+      "request_id": "9101"
+    }
+  ]
+}

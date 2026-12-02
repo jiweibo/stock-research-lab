@@ -61,6 +61,14 @@ PY_CHECK
 check '离线订单撤单、手续费、对账和可卖量风控' oms_samples
 check 'IBKR Paper 归一化合成快照只读核对' "$py" stocklab.py paper-observe ibkr \
   examples/oms-us-synthetic.json examples/ibkr-paper-normalized-synthetic.json --require-match
+collector_sample() {
+  "$py" stocklab.py paper-collect replay examples/ibkr-paper-callback-staggered.json > "$tmp/capture.json" || return 1
+  local rc=0
+  "$py" stocklab.py paper-observe ibkr examples/oms-us-synthetic.json "$tmp/capture.json" \
+    --require-match > "$tmp/collector-reconcile.json" || rc=$?
+  test "$rc" -eq 2 && grep -q '"status": "INCOMPLETE"' "$tmp/collector-reconcile.json"
+}
+check 'IBKR Paper 异步回调只读采集、覆盖不足不通过' collector_sample
 if ! "$py" -c 'import exchange_calendars' >/dev/null 2>&1; then
   skip '交易日历与双市场回测 CLI（缺少 exchange-calendars）'
 else
