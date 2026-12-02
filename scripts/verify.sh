@@ -43,6 +43,22 @@ daily() {
 }
 check '离线日报生成及防覆盖' daily
 check '自动测试' "$py" -m unittest discover -s tests -q
+oms_samples() {
+  "$py" stocklab.py oms replay examples/oms-us-synthetic.json --require-matched > "$tmp/oms-us.json" &&
+  "$py" stocklab.py oms replay examples/oms-cn-synthetic.json > "$tmp/oms-cn.json" &&
+  "$py" - "$tmp/oms-us.json" "$tmp/oms-cn.json" <<'PY_CHECK'
+import json
+import sys
+with open(sys.argv[1]) as f:
+    us = json.load(f)
+with open(sys.argv[2]) as f:
+    cn = json.load(f)
+assert us["reconciliation"]["status"] == "MATCHED"
+assert us["orders"]["o1"]["filled_qty"] == 60 and us["orders"]["o1"]["net"] == "620.60"
+assert cn["audit"][-1]["reasons"] == ["SELLABLE_LIMIT"]
+PY_CHECK
+}
+check '离线订单撤单、手续费、对账和可卖量风控' oms_samples
 if ! "$py" -c 'import exchange_calendars' >/dev/null 2>&1; then
   skip '交易日历与双市场回测 CLI（缺少 exchange-calendars）'
 else

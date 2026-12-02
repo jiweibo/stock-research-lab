@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "account": "SYNTH-CN",
+  "market": "CN",
+  "session": "2026-09-30",
+  "opening": {
+    "as_of": "2026-09-30T01:30:00Z",
+    "settled_cash": "10000",
+    "positions": {
+      "CN:600001": 100
+    },
+    "sellable": {
+      "CN:600001": 100
+    }
+  },
+  "limits": {
+    "max_order_notional": "2000",
+    "max_symbol_notional": "5000",
+    "max_daily_notional": "4000",
+    "max_quote_age_seconds": 30
+  },
+  "events": [
+    {
+      "at": "2026-09-30T01:30:00Z",
+      "type": "quote",
+      "symbol": "CN:600001",
+      "as_of": "2026-09-30T01:30:00Z",
+      "price": "10"
+    },
+    {
+      "at": "2026-09-30T01:30:01Z",
+      "type": "intent",
+      "order_id": "b",
+      "symbol": "CN:600001",
+      "side": "BUY",
+      "qty": 100,
+      "limit": "10",
+      "fee_reserve": "5"
+    },
+    {
+      "at": "2026-09-30T01:30:02Z",
+      "type": "status",
+      "order_id": "b",
+      "status": "SUBMITTED"
+    },
+    {
+      "at": "2026-09-30T01:30:03Z",
+      "type": "execution",
+      "order_id": "b",
+      "execution_id": "cb.1",
+      "family": "cb",
+      "revision": 1,
+      "qty": 100,
+      "price": "10"
+    },
+    {
+      "at": "2026-09-30T01:30:04Z",
+      "type": "fee",
+      "execution_id": "cb.1",
+      "currency": "CNY",
+      "amount": "5"
+    },
+    {
+      "at": "2026-09-30T01:30:05Z",
+      "type": "status",
+      "order_id": "b",
+      "status": "FILLED",
+      "filled_qty": 100
+    },
+    {
+      "at": "2026-09-30T01:30:06Z",
+      "type": "intent",
+      "order_id": "s",
+      "symbol": "CN:600001",
+      "side": "SELL",
+      "qty": 200,
+      "limit": "10",
+      "fee_reserve": "5"
+    }
+  ]
+}
