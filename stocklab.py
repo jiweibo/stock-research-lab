@@ -15,6 +15,7 @@ import paper_ledger
 import research_data
 import portfolio
 import oms
+import paper_observe
 
 ROOT = Path(__file__).resolve().parent
 FIELDS = {'symbol', 'date', 'close', 'currency'}
@@ -278,10 +279,13 @@ def parse(argv=None):
     research_data.add_parser(cmd)
     portfolio.add_parser(cmd)
     oms.add_parser(cmd)
+    paper_observe.add_parser(cmd)
     return parser.parse_args(argv)
 
 
 def run(args):
+    if args.cmd == 'paper-observe':
+        return paper_observe.main(args)
     if args.cmd == 'oms':
         return oms.main(args)
     if args.cmd == 'portfolio':
