@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "source": "ibkr-tws-normalized",
+  "environment": "synthetic",
+  "account_alias": "SYNTH-US",
+  "market": "US",
+  "session": "2026-09-30",
+  "as_of": "2026-09-30T14:00:15Z",
+  "coverage": {
+    "open_orders": {"state": "complete", "since": "2026-09-30T14:00:00Z", "through": "2026-09-30T14:00:15Z"},
+    "completed_orders": {"state": "complete", "since": "2026-09-30T14:00:00Z", "through": "2026-09-30T14:00:15Z"},
+    "executions": {"state": "complete", "since": "2026-09-30T14:00:00Z", "through": "2026-09-30T14:00:15Z"},
+    "fees": {"state": "complete", "since": "2026-09-30T14:00:00Z", "through": "2026-09-30T14:00:15Z"},
+    "account": {"state": "complete", "since": "2026-09-30T14:00:15Z", "through": "2026-09-30T14:00:15Z"}
+  },
+  "order_links": {"o1": "812345678"},
+  "open_orders": [],
+  "completed_orders": [
+    {"perm_id": "812345678", "symbol": "US:DEMO", "side": "BUY", "qty": 100, "limit": "11", "filled_qty": 60, "status": "Cancelled"}
+  ],
+  "executions": [
+    {"exec_id": "b.1", "perm_id": "812345678", "symbol": "US:DEMO", "side": "BUY", "qty": 20, "price": "11"},
+    {"exec_id": "a.1", "perm_id": "812345678", "symbol": "US:DEMO", "side": "BUY", "qty": 40, "price": "10"}
+  ],
+  "fees": [
+    {"exec_id": "a.1", "currency": "USD", "amount": "0.40"},
+    {"exec_id": "b.1", "currency": "USD", "amount": "0.20"}
+  ],
+  "account_snapshot": {
+    "as_of": "2026-09-30T14:00:15Z",
+    "cash_basis": "opening_settled_less_buy_gross_and_known_fees_no_sale_credit",
+    "settled_cash": "1379.40",
+    "positions": {"US:DEMO": 60},
+    "sellable": {}
+  }
+}

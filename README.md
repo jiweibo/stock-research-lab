@@ -1,4 +1,4 @@
-# Stock Research Lab · 0.12.0
+# Stock Research Lab · 0.13.0
 
 独立的本地股票研究项目。不依赖 Raycast，不访问券商和交易账户，不生成或提交真实订单。可以用命令行管理自选、查看日线快照和 A 股/美股披露，手动同步两市日线并检查数据质量。核心 CLI 支持 Python 3.10+，建议用 Python 3.11 或 3.12 安装在线/日历依赖。只有主动取数命令会联网。冻结交易日历需要本地日历包；基于已冻结快照的回放和验证只需标准库。
 
@@ -302,4 +302,20 @@ bash scripts/verify.sh
 - `link` 模拟断线/重连。重连不自动解除风控；`reconcile` 需要同账户同市场、覆盖期初至最新订单证据的独立快照，明确标出开放订单、已完成订单、逐笔成交、费用和账户快照是否齐全，并逐项比对。只拿到空订单列表不能解除未知状态；应把查明的正式回报追加到日志再对账。期末快照的现金应与输出 `cash_basis` 同口径，终态费用可能尚未齐备。历史对账在出现更新证据后标为 `STALE`。收集、确认覆盖声明和规范化外部数据仍由使用者负责。
 - 输出包含逐事件审计、当前与被替代的成交、预留、对账差异和输入文件 SHA-256。默认返回 0 表示日志成功解析，不表示对账无差异；启用 `--require-matched` 后，未匹配、已过时或账户仍有全局风控锁返回 2；输入/读取失败返回 1。不会修改原日志、行情数据库或纸面交易账本。日志可能含账户和成交数据，请勿提交真实日志或报告到公开仓库。
 
-这版不连接任何券商、不需要交易凭证，也不将 v0.11 的回测信号转换成可执行订单。下一阶段是券商模拟账户的只读观察和对账，需单独授权与实测。
+这版不连接任何券商、不需要交易凭证，也不将 v0.11 的回测信号转换成可执行订单。下一节介绍模拟账户文件的离线核对；实际采集和账户验证仍需单独授权。
+
+## v0.13：IBKR Paper 离线只读对账
+
+```bash
+python3 stocklab.py paper-observe ibkr \
+  examples/oms-us-synthetic.json \
+  examples/ibkr-paper-normalized-synthetic.json --require-match
+```
+
+这条命令比较两个分开的本地输入：v0.12 OMS 事件日志，以及一份独立采集并归一化的 IBKR Paper 快照。样例是合成文件，不是 IBKR 原生导出；该版本不采集回调、不读取原生 Flex/CSV、不装券商 SDK，也不联网、写数据库、下单或解除 OMS 的风控锁。限单账户、单个纽约日期、美股整股、USD 长仓限价单；A 股原有离线 OMS 保留，券商适配不在本版。
+
+- **核对什么。** 用显式提供的一对一 `order_links` 连接本地订单号和 IBKR 的 `permId`；不按 API 客户端订单号、股票代码或成交数量猜。开放订单和已完成订单分开；确认终态才认撤单，`Inactive` 等未映射值列为异常。成交按完整 `execId` 比对订单、标的、方向、数量和价格；费用按完整 ID 和币种另行比对。采集预处理应只给出当前有效成交版本，不能截断后缀或把旧版费用移给新版。期末独立比对持仓、可卖量及同口径现金。
+- **覆盖怎么填。** 见样例五个 `coverage` 区块。每个数据通道独立声明 `complete`、`partial` 或 `unavailable`；完整历史须从 OMS 期初覆盖到共同 `as_of`，账户快照须与该时间一致。任何采集空档、跨日历史不足或不确定费报都标不完整；不要把空快照当作零成交，也不要从不同采样时点填成同一时点。如果未能可靠获得 v0.12 使用的现金口径（期初已交收现金扣买入额及已知费用，不计卖出回款），请保留真实口径标签，工具会返回不完整，而不是假定券商购买力等同。
+- **怎么看输出。** `MATCHED_OFFLINE` 仅说明声明覆盖范围内的两份文件一致；不认证来源、账户、覆盖或采样原子性，不代表实盘就绪。 `MISMATCH` 是完整性声明下仍有差异，`INCOMPLETE` 是至少一项证据不充分；两者都可附带差异字段。 `local_oms_interlock` 单列，文件比对永远不会解除它。加 `--require-match` 时，未匹配返回 2，格式或读入错误返回 1；两个输入 SHA-256 随结果输出。真实日志、账户标识及成交文件请只放在本地 `data/`，不要提交到公开仓库。
+
+后续若获授权开发采集器，可从 [非绑定开放订单](https://www.interactivebrokers.com/docs/tws-api/doc/orders/modify-order)、[已完成订单](https://www.interactivebrokers.com/docs/tws-api/doc/order-management/completed-orders)、[逐笔历史与覆盖限制](https://www.interactivebrokers.com/docs/tws-api/doc/order-management/execution-details) 和 [独立费用回报](https://www.interactivebrokers.com/docs/tws-api/ref/commission-and-fees-report) 入手。不要用可能绑定手动订单的请求代替非绑定快照；成交历史受 TWS/IB Gateway 配置限制，需要实测。费用不能用成交回报结束来推定已齐。
