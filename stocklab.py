@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import paper_ledger
 import research_data
 import portfolio
+import oms
 
 ROOT = Path(__file__).resolve().parent
 FIELDS = {'symbol', 'date', 'close', 'currency'}
@@ -276,10 +277,13 @@ def parse(argv=None):
     paper_ledger.add_parser(cmd, ROOT / "data" / "paper.sqlite3")
     research_data.add_parser(cmd)
     portfolio.add_parser(cmd)
+    oms.add_parser(cmd)
     return parser.parse_args(argv)
 
 
 def run(args):
+    if args.cmd == 'oms':
+        return oms.main(args)
     if args.cmd == 'portfolio':
         portfolio.main(args)
         return
@@ -434,11 +438,10 @@ def run(args):
 def main(argv=None):
     args = parse(argv)
     try:
-        run(args)
+        return run(args) or 0
     except (ValueError, OSError, sqlite3.Error, csv.Error) as exc:
         print(f'错误：{exc}', file=sys.stderr)
         return 1
-    return 0
 
 
 if __name__ == '__main__':

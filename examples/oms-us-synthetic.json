@@ -1,0 +1,148 @@
+{
+  "schema": 1,
+  "account": "SYNTH-US",
+  "market": "US",
+  "session": "2026-09-30",
+  "opening": {
+    "as_of": "2026-09-30T14:00:00Z",
+    "settled_cash": "2000.00",
+    "positions": {},
+    "sellable": {}
+  },
+  "limits": {
+    "max_order_notional": "1200",
+    "max_symbol_notional": "1800",
+    "max_daily_notional": "1600",
+    "max_quote_age_seconds": 30
+  },
+  "events": [
+    {
+      "at": "2026-09-30T14:00:00Z",
+      "type": "quote",
+      "symbol": "US:DEMO",
+      "as_of": "2026-09-30T14:00:00Z",
+      "price": "10.00"
+    },
+    {
+      "at": "2026-09-30T14:00:01Z",
+      "type": "intent",
+      "order_id": "o1",
+      "symbol": "US:DEMO",
+      "side": "BUY",
+      "qty": 100,
+      "limit": "11.00",
+      "fee_reserve": "2.00"
+    },
+    {
+      "at": "2026-09-30T14:00:02Z",
+      "type": "status",
+      "order_id": "o1",
+      "status": "SUBMITTED"
+    },
+    {
+      "at": "2026-09-30T14:00:03Z",
+      "type": "execution",
+      "order_id": "o1",
+      "execution_id": "a.1",
+      "family": "a",
+      "revision": 1,
+      "qty": 40,
+      "price": "10.00"
+    },
+    {
+      "at": "2026-09-30T14:00:04Z",
+      "type": "status",
+      "order_id": "o1",
+      "status": "PENDING_CANCEL"
+    },
+    {
+      "at": "2026-09-30T14:00:05Z",
+      "type": "fee",
+      "execution_id": "b.1",
+      "currency": "USD",
+      "amount": "0.20"
+    },
+    {
+      "at": "2026-09-30T14:00:06Z",
+      "type": "execution",
+      "order_id": "o1",
+      "execution_id": "b.1",
+      "family": "b",
+      "revision": 1,
+      "qty": 20,
+      "price": "11.00"
+    },
+    {
+      "at": "2026-09-30T14:00:07Z",
+      "type": "status",
+      "order_id": "o1",
+      "status": "CANCELED",
+      "filled_qty": 60
+    },
+    {
+      "at": "2026-09-30T14:00:08Z",
+      "type": "status",
+      "order_id": "o1",
+      "status": "SUBMITTED"
+    },
+    {
+      "at": "2026-09-30T14:00:09Z",
+      "type": "fee",
+      "execution_id": "a.1",
+      "currency": "USD",
+      "amount": "0.40"
+    },
+    {
+      "at": "2026-09-30T14:00:10Z",
+      "type": "link",
+      "connected": false
+    },
+    {
+      "at": "2026-09-30T14:00:11Z",
+      "type": "link",
+      "connected": true
+    },
+    {
+      "at": "2026-09-30T14:00:12Z",
+      "type": "reconcile",
+      "account": "SYNTH-US",
+      "market": "US",
+      "since": "2026-09-30T14:00:00Z",
+      "through": "2026-09-30T14:00:11Z",
+      "coverage": {
+        "open_orders": true,
+        "completed_orders": true,
+        "executions": true,
+        "fees": true,
+        "account": true
+      },
+      "orders": {
+        "o1": {
+          "status": "CANCELED",
+          "filled_qty": 60
+        }
+      },
+      "executions": {
+        "a.1": {
+          "order_id": "o1",
+          "qty": 40,
+          "price": "10.00"
+        },
+        "b.1": {
+          "order_id": "o1",
+          "qty": 20,
+          "price": "11.00"
+        }
+      },
+      "fees": {
+        "a.1": "0.40",
+        "b.1": "0.20"
+      },
+      "settled_cash": "1379.40",
+      "positions": {
+        "US:DEMO": 60
+      },
+      "sellable": {}
+    }
+  ]
+}
