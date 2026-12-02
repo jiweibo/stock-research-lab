@@ -263,6 +263,9 @@ def add_parser(commands):
 def main(args):
     journal, journal_hash = read_input(args.journal)
     capture, capture_hash = read_input(args.capture)
+    if isinstance(capture, dict) and "format" in capture:
+        from paper_collect import unpack
+        capture = unpack(capture)
     report = compare(journal, capture)
     report["input_sha256"] = {"journal": journal_hash, "capture": capture_hash}
     print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))

@@ -1,6 +1,6 @@
-# Stock Research Lab · 0.13.0
+# Stock Research Lab · 0.14.0
 
-独立的本地股票研究项目。不依赖 Raycast，不访问券商和交易账户，不生成或提交真实订单。可以用命令行管理自选、查看日线快照和 A 股/美股披露，手动同步两市日线并检查数据质量。核心 CLI 支持 Python 3.10+，建议用 Python 3.11 或 3.12 安装在线/日历依赖。只有主动取数命令会联网。冻结交易日历需要本地日历包；基于已冻结快照的回放和验证只需标准库。
+独立的本地股票研究项目。不依赖 Raycast，默认不访问券商和交易账户，不生成或提交真实订单。可以用命令行管理自选、查看日线快照和 A 股/美股披露，手动同步两市日线并检查数据质量。核心 CLI 支持 Python 3.10+，建议用 Python 3.11 或 3.12 安装在线/日历依赖。主动取数命令会联网；可选 Paper 采集只连接本机 TWS 或 IB Gateway。冻结交易日历需要本地日历包；基于已冻结快照的回放和验证只需标准库。
 
 ## 在 Mac 上快速体验
 
@@ -319,3 +319,35 @@ python3 stocklab.py paper-observe ibkr \
 - **怎么看输出。** `MATCHED_OFFLINE` 仅说明声明覆盖范围内的两份文件一致；不认证来源、账户、覆盖或采样原子性，不代表实盘就绪。 `MISMATCH` 是完整性声明下仍有差异，`INCOMPLETE` 是至少一项证据不充分；两者都可附带差异字段。 `local_oms_interlock` 单列，文件比对永远不会解除它。加 `--require-match` 时，未匹配返回 2，格式或读入错误返回 1；两个输入 SHA-256 随结果输出。真实日志、账户标识及成交文件请只放在本地 `data/`，不要提交到公开仓库。
 
 后续若获授权开发采集器，可从 [非绑定开放订单](https://www.interactivebrokers.com/docs/tws-api/doc/orders/modify-order)、[已完成订单](https://www.interactivebrokers.com/docs/tws-api/doc/order-management/completed-orders)、[逐笔历史与覆盖限制](https://www.interactivebrokers.com/docs/tws-api/doc/order-management/execution-details) 和 [独立费用回报](https://www.interactivebrokers.com/docs/tws-api/ref/commission-and-fees-report) 入手。不要用可能绑定手动订单的请求代替非绑定快照；成交历史受 TWS/IB Gateway 配置限制，需要实测。费用不能用成交回报结束来推定已齐。
+
+## v0.14：IBKR Paper 回调采集与断线保护
+
+先离线验证，不需要 IBKR 账户或 SDK：
+
+~~~bash
+mkdir -p data
+python3 stocklab.py paper-collect replay examples/ibkr-paper-callback-staggered.json \
+  > data/ibkr-observation.json
+python3 stocklab.py paper-observe ibkr examples/oms-us-synthetic.json \
+  data/ibkr-observation.json --require-match
+# 样例预期：INCOMPLETE，退出码 2；余额和持仓早于后一笔成交，费用也未齐。
+~~~
+
+- 采集文件保留请求通道、ID、独立结束标记、回调接收时间与顺序。手续费可先到，等到精确成交 ID 可归属后才纳入对账；未知费用 ID 不显示。没有可靠累计成交量的订单不会默认填 0。
+- 连接断开即截断本轮；后到回报和结束标记不会与旧回合合并。IBKR 的 1102 说明行情订阅恢复，不代表委托、成交或费用历史连续。本采集器不自动重连、补查或重发订单。
+- 每个结束标记只代表相应初始通道结束，不覆盖其他通道。余额、持仓、费用不能拼成共同时间点；账户现金不是 OMS 的购买力口径。即使初始回调全齐，本采集包仍只标部分覆盖，且不写共同账户快照。要达到完整离线匹配，仍需另一份独立整理并确认覆盖及资金口径的 v0.13 快照；不得修改采集包来冒充完整证明。
+
+### 可选：在自己的 Paper 会话中试采
+
+此入口的传输层仅用模拟 SDK 测试过，未在真实 TWS / IB Gateway 上验收。确认自己已登录 **Paper**、在本机打开 API 并保持 **Read-Only API**，然后安装与本机版本匹配的 [官方 Python TWS API](https://www.interactivebrokers.com/docs/tws-api/doc/introduction)。在当前终端私下设置环境变量 **STOCKLAB_IBKR_PAPER_ACCOUNT**，值为实际 Paper 账户号，不要放在命令行参数、Git 或分享文件中：
+
+~~~bash
+# 7497 为 TWS Paper 默认端口；用 IB Gateway Paper 时改为 4002。
+python3 stocklab.py paper-collect ibkr --port 7497 --client-id 91 \
+  --account-alias my-paper --timeout 20 --confirm-paper-read-only \
+  > data/ibkr-paper-private.json
+~~~
+
+连接固定为 127.0.0.1、默认 Paper 端口、非零客户端 ID；还要求握手报告与指定的单个 Paper 账户完全一致。端口和账户格式不是服务器只读设置的证明，请自己确认。仅请求非绑定开放委托、当天可见的已完成委托、逐笔成交、账户摘要和持仓；没有下单、撤单、绑定或交易权限写操作。仅接收识别到的 USD 美股整股记录。可用 `--order-links PATH` 提供本地订单号与 `permId` 的 JSON 映射。输出虽不写原始账户号，仍含成交/委托标识和金额，请只保存在本地 `data/`。A 股券商未接入。
+
+IBKR 文档：[Paper 端口、只读选项](https://www.interactivebrokers.com/campus/trading-lessons/installing-configuring-tws-for-the-api/?retakeFinal=1)、[账户摘要](https://www.interactivebrokers.com/docs/tws-api/doc/accounts/summary)、[持仓回报](https://www.interactivebrokers.com/docs/tws-api/doc/accounts/positions)、[连接状态](https://www.interactivebrokers.com/docs/tws-api/doc/error/codes)。
