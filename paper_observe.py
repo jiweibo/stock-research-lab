@@ -7,6 +7,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import oms
+import paper_revisions
 
 
 SOURCE = "ibkr-tws-normalized"
@@ -148,17 +149,24 @@ def compare(journal, capture):
     for key in sorted(expected_orders.keys() | actual_orders.keys()):
         difference("ORDER", key, expected_orders.get(key, MISSING), actual_orders.get(key, MISSING))
 
-    actual_fills = {}
-    rows, conflicts = unique_rows(capture["executions"], "exec_id", oms.ident)
-    for key in sorted(conflicts):
-        add("CONFLICTING_EXECUTION_ROWS", key)
-    for key, row in rows.items():
+    # Validate every supplied version, including archived and duplicate rows.
+    rows = capture["executions"]
+    oms.need(isinstance(rows, list), "capture rows must be an array")
+    validated = []
+    for row in rows:
         oms.fields(row, ("exec_id", "perm_id", "symbol", "side", "qty", "price"))
-        ref = perm_id(row["perm_id"])
-        actual_fills[key] = {"perm_id": ref, "symbol": symbol(row["symbol"]),
-                             "side": side(row["side"]), "qty": oms.qty(row["qty"], 1),
-                             "price": oms.money(row["price"], True)}
-        if ref not in actual_orders:
+        validated.append({"exec_id": oms.ident(row["exec_id"]), "perm_id": perm_id(row["perm_id"]),
+                          "symbol": symbol(row["symbol"]), "side": side(row["side"]),
+                          "qty": oms.qty(row["qty"], 1), "price": oms.money(row["price"], True)})
+    active, revisions, revision_findings = paper_revisions.project(validated)
+    unresolved = set(revisions["unresolved_ids"])
+    if revision_findings:
+        incomplete = True
+        for code, key in revision_findings:
+            add(code, key)
+    actual_fills = {key: {k: v for k, v in row.items() if k != "exec_id"} for key, row in active.items()}
+    for key, row in actual_fills.items():
+        if row["perm_id"] not in actual_orders:
             add("EXECUTION_WITHOUT_OBSERVED_ORDER", key)
     expected_fills = {}
     for key in book["active_execution_ids"]:
@@ -167,7 +175,7 @@ def compare(journal, capture):
         order = book["orders"][ref]
         expected_fills[key] = {"perm_id": links.get(ref), "symbol": order["symbol"], "side": order["side"],
                                "qty": row["qty"], "price": oms.money(row["price"], True)}
-    for key in sorted(expected_fills.keys() | actual_fills.keys()):
+    for key in sorted((expected_fills.keys() | actual_fills.keys()) - unresolved):
         difference("EXECUTION", key, expected_fills.get(key, MISSING), actual_fills.get(key, MISSING))
 
     observed_fees = {}
@@ -177,12 +185,15 @@ def compare(journal, capture):
     for key, row in rows.items():
         oms.fields(row, ("exec_id", "currency", "amount"))
         ccy = oms.ident(row["currency"])
+        fee = {"currency": ccy, "amount": oms.money(row["amount"])}
+        if key in revisions["superseded_by"] or key in unresolved:
+            continue
         if ccy != book["currency"]:
             add("FEE_CURRENCY_MISMATCH", key)
-        observed_fees[key] = {"currency": ccy, "amount": oms.money(row["amount"])}
+        observed_fees[key] = fee
         if key not in actual_fills:
             add("FEE_WITHOUT_OBSERVED_EXECUTION", key)
-    for key in sorted(expected_fills.keys() | observed_fees.keys()):
+    for key in sorted((expected_fills.keys() | observed_fees.keys()) - unresolved):
         local = book["fees"].get(key)
         if key in expected_fills and local is None:
             add("MISSING_LOCAL_FEE", key)
@@ -229,7 +240,7 @@ def compare(journal, capture):
         "coverage": coverage,
         "local_order_count": len(book["orders"]), "observed_order_count": len(actual_orders),
         "local_execution_count": len(expected_fills), "observed_execution_count": len(actual_fills),
-        "findings": findings,
+        "execution_revisions": revisions, "findings": findings,
     }
 
 

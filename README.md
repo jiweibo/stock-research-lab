@@ -1,4 +1,4 @@
-# Stock Research Lab · 0.14.0
+# Stock Research Lab · 0.15.0
 
 独立的本地股票研究项目。不依赖 Raycast，默认不访问券商和交易账户，不生成或提交真实订单。可以用命令行管理自选、查看日线快照和 A 股/美股披露，手动同步两市日线并检查数据质量。核心 CLI 支持 Python 3.10+，建议用 Python 3.11 或 3.12 安装在线/日历依赖。主动取数命令会联网；可选 Paper 采集只连接本机 TWS 或 IB Gateway。冻结交易日历需要本地日历包；基于已冻结快照的回放和验证只需标准库。
 
@@ -314,7 +314,7 @@ python3 stocklab.py paper-observe ibkr \
 
 这条命令比较两个分开的本地输入：v0.12 OMS 事件日志，以及一份独立采集并归一化的 IBKR Paper 快照。样例是合成文件，不是 IBKR 原生导出；该版本不采集回调、不读取原生 Flex/CSV、不装券商 SDK，也不联网、写数据库、下单或解除 OMS 的风控锁。限单账户、单个纽约日期、美股整股、USD 长仓限价单；A 股原有离线 OMS 保留，券商适配不在本版。
 
-- **核对什么。** 用显式提供的一对一 `order_links` 连接本地订单号和 IBKR 的 `permId`；不按 API 客户端订单号、股票代码或成交数量猜。开放订单和已完成订单分开；确认终态才认撤单，`Inactive` 等未映射值列为异常。成交按完整 `execId` 比对订单、标的、方向、数量和价格；费用按完整 ID 和币种另行比对。采集预处理应只给出当前有效成交版本，不能截断后缀或把旧版费用移给新版。期末独立比对持仓、可卖量及同口径现金。
+- **核对什么。** 用显式提供的一对一 `order_links` 连接本地订单号和 IBKR 的 `permId`；不按 API 客户端订单号、股票代码或成交数量猜。开放订单和已完成订单分开；确认终态才认撤单，`Inactive` 等未映射值列为异常。成交按完整 `execId` 比对订单、标的、方向、数量和价格；费用按完整 ID 和币种另行比对。必须保留完整成交 ID，不能截断后缀或把旧版费用移给新版；v0.15 可同时接收保留的历史版本。期末独立比对持仓、可卖量及同口径现金。
 - **覆盖怎么填。** 见样例五个 `coverage` 区块。每个数据通道独立声明 `complete`、`partial` 或 `unavailable`；完整历史须从 OMS 期初覆盖到共同 `as_of`，账户快照须与该时间一致。任何采集空档、跨日历史不足或不确定费报都标不完整；不要把空快照当作零成交，也不要从不同采样时点填成同一时点。如果未能可靠获得 v0.12 使用的现金口径（期初已交收现金扣买入额及已知费用，不计卖出回款），请保留真实口径标签，工具会返回不完整，而不是假定券商购买力等同。
 - **怎么看输出。** `MATCHED_OFFLINE` 仅说明声明覆盖范围内的两份文件一致；不认证来源、账户、覆盖或采样原子性，不代表实盘就绪。 `MISMATCH` 是完整性声明下仍有差异，`INCOMPLETE` 是至少一项证据不充分；两者都可附带差异字段。 `local_oms_interlock` 单列，文件比对永远不会解除它。加 `--require-match` 时，未匹配返回 2，格式或读入错误返回 1；两个输入 SHA-256 随结果输出。真实日志、账户标识及成交文件请只放在本地 `data/`，不要提交到公开仓库。
 
@@ -351,3 +351,10 @@ python3 stocklab.py paper-collect ibkr --port 7497 --client-id 91 \
 连接固定为 127.0.0.1、默认 Paper 端口、非零客户端 ID；还要求握手报告与指定的单个 Paper 账户完全一致。端口和账户格式不是服务器只读设置的证明，请自己确认。仅请求非绑定开放委托、当天可见的已完成委托、逐笔成交、账户摘要和持仓；没有下单、撤单、绑定或交易权限写操作。仅接收识别到的 USD 美股整股记录。可用 `--order-links PATH` 提供本地订单号与 `permId` 的 JSON 映射。输出虽不写原始账户号，仍含成交/委托标识和金额，请只保存在本地 `data/`。A 股券商未接入。
 
 IBKR 文档：[Paper 端口、只读选项](https://www.interactivebrokers.com/campus/trading-lessons/installing-configuring-tws-for-the-api/?retakeFinal=1)、[账户摘要](https://www.interactivebrokers.com/docs/tws-api/doc/accounts/summary)、[持仓回报](https://www.interactivebrokers.com/docs/tws-api/doc/accounts/positions)、[连接状态](https://www.interactivebrokers.com/docs/tws-api/doc/error/codes)。
+
+## v0.15：IBKR Paper 成交更正与费用对账
+
+- 在同一账户、同一纽约日期、单腿美股整股成交的前提下，按 [IBKR 的 ExecId 更正规则](https://www.interactivebrokers.com/docs/tws-api/doc/order-management/execution-details)，只把最后一个点后的数字当版本号。同组以最高数字版本参与对账，和到达顺序无关；其他部分成交独立保留。仅适用于该 IBKR 输入，通用 OMS 仍使用显式 `family` / `revision`。
+- 采集包保留原始归一化回调和接收时点。输出的 `execution_revisions.superseded_by` 用完整 ID 说明替代关系；`unresolved_ids` 列出无法判定的记录。编号冲突（如 `.02` 与 `.2` 同时出现）、同 ID 内容冲突、订单/标的/方向不一致或无法解析的 ID 不猜测，返回 `INCOMPLETE`。
+- 手续费仍只认当前版本的完整 ID，旧费用不继承；没有对应成交的费用不按组名推断。采集完成标记不代表覆盖齐全。本版未验证真实 Paper 连接，不支持组合单或将作废成交当成零股更正。
+- 离线验证：`bash scripts/verify.sh`。回归用合成回报验证 `paper-observe ibkr … --require-match`：两笔有效部分成交合计 60 股，成交额 630.00 美元，含费成本 630.65 美元；缺少更正版本手续费时不能通过。

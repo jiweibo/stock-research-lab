@@ -5,6 +5,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import oms
+import paper_revisions
 from paper_observe import CHANNELS, SOURCE, perm_id, read_input, side, symbol
 
 FORMAT = "stocklab-ibkr-observation-v1"
@@ -130,7 +131,12 @@ def normalize(tape):
     def payloads(channel):
         return [r["payload"] for r in rows[channel]]
 
-    xids = {r.get("exec_id") for r in payloads("executions") if isinstance(r.get("exec_id"), str)}
+    executions = payloads("executions")
+    active, revisions, revision_findings = paper_revisions.project([
+        dict(r, price=oms.money(r["price"], True)) for r in executions
+    ])
+    findings.update(code for code, _ in revision_findings)
+    xids = {r["exec_id"] for r in executions}
     scoped_fees = [r for r in payloads("fees") if r.get("exec_id") in xids]
     if len(scoped_fees) != len(rows["fees"]):
         findings.add("FEE_WITHOUT_SCOPED_EXECUTION")
@@ -148,7 +154,7 @@ def normalize(tape):
         return row
 
     audit = [scrub(r) for r in audit]
-    if xids - {r["exec_id"] for r in scoped_fees}:
+    if active.keys() - {r["exec_id"] for r in scoped_fees}:
         findings.add("FEES_MISSING_FOR_OBSERVED_EXECUTION")
 
     # Use status only when exact permId and state agree, and all available quantities agree.
@@ -194,12 +200,12 @@ def normalize(tape):
         "as_of": tape["ended_at"], "coverage": coverage, "order_links": links,
         "open_orders": comparable_orders("open_orders"),
         "completed_orders": comparable_orders("completed_orders"),
-        "executions": payloads("executions"), "fees": scoped_fees, "account_snapshot": None,
+        "executions": executions, "fees": scoped_fees, "account_snapshot": None,
     }
     return {"format": FORMAT, "capture": capture,
             "observation": {"findings": sorted(findings), "gap_seen": gap,
                             "account_snapshot_usable": False,
-                            "channel_end_markers": markers, "audit": audit}}
+                            "execution_revisions": revisions, "channel_end_markers": markers, "audit": audit}}
 
 
 def unpack(bundle):

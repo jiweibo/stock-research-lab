@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 
+import oms
 import paper_observe
 
 
@@ -88,7 +89,107 @@ class PaperObserveTests(unittest.TestCase):
 
     def test_conflicting_callback_does_not_override_first_record(self):
         self.capture["executions"].append(dict(self.capture["executions"][0], qty=21))
+        r = self.report()
+        self.assertEqual(r["status"], "INCOMPLETE")
         self.assertEqual(self.codes(), {"CONFLICTING_EXECUTION_ROWS"})
+        self.assertEqual(r["execution_revisions"]["unresolved_ids"], ["b.1"])
+
+    def add_correction(self):
+        self.journal["events"] = self.journal["events"][:10]
+        self.journal["events"].extend([
+            dict(self.journal["events"][3], execution_id="a.10", revision=10, price="10.25",
+                 at="2026-09-30T14:00:10Z"),
+            dict(self.journal["events"][9], execution_id="a.10", amount="0.45",
+                 at="2026-09-30T14:00:11Z"),
+        ])
+        row = self.capture["executions"][1]
+        self.capture["executions"][:0] = [dict(row, exec_id="a.10", price="10.25"),
+                                          dict(row, exec_id="a.2", price="10.10")]
+        self.capture["fees"].insert(0, dict(self.capture["fees"][0], exec_id="a.10", amount="0.45"))
+        self.capture["account_snapshot"]["settled_cash"] = "1369.35"
+
+    def test_archived_corrections_match_through_cli_in_both_receipt_orders(self):
+        self.add_correction()
+        self.capture["executions"].append(dict(self.capture["executions"][0], price="10.2500"))
+        with tempfile.TemporaryDirectory() as d:
+            journal, capture = Path(d) / "journal.json", Path(d) / "capture.json"
+            journal.write_text(json.dumps(self.journal), encoding="utf-8")
+            cmd = [sys.executable, "-S", str(ROOT / "stocklab.py"), "paper-observe", "ibkr",
+                   str(journal), str(capture), "--require-match"]
+            for _ in range(2):
+                capture.write_text(json.dumps(self.capture), encoding="utf-8")
+                run = subprocess.run(cmd, capture_output=True, check=True, cwd=d)
+                r = json.loads(run.stdout)
+                self.assertEqual(r["status"], "MATCHED_OFFLINE")
+                self.assertEqual(r["observed_execution_count"], 2)
+                self.assertEqual(r["execution_revisions"],
+                                 {"superseded_by": {"a.1": "a.10", "a.2": "a.10"},
+                                  "unresolved_ids": []})
+                self.assertEqual(r["findings"], [])
+                self.capture["executions"].reverse()
+                self.capture["fees"].reverse()
+
+    def test_last_segment_is_revision_with_multi_segment_ids(self):
+        self.add_correction()
+        names = {"a.1": "0000abcd.1234dcba.01.01", "a.2": "0000abcd.1234dcba.01.02",
+                 "a.10": "0000abcd.1234dcba.01.10", "b.1": "0000abcd.1234dcba.02.01"}
+        for channel in ("executions", "fees"):
+            for row in self.capture[channel]:
+                row["exec_id"] = names[row["exec_id"]]
+        for event in self.journal["events"]:
+            if "execution_id" in event:
+                event["execution_id"] = names[event["execution_id"]]
+        r = self.report()
+        self.assertEqual(r["status"], "MATCHED_OFFLINE")
+        self.assertEqual(r["observed_execution_count"], 2)
+        order = oms.replay(self.journal)["orders"]["o1"]
+        self.assertEqual((order["filled_qty"], order["gross"], order["net"]), (60, "630.00", "630.65"))
+
+    def test_old_fee_does_not_cover_missing_replacement_fee(self):
+        self.add_correction()
+        self.capture["fees"].pop(0)
+        self.assertEqual(self.report()["status"], "MISMATCH")
+        self.assertEqual(self.report()["findings"], [{"code": "MISSING_FEE", "key": "a.10"}])
+
+    def test_fee_without_exact_execution_is_orphan_even_with_known_family(self):
+        self.add_correction()
+        self.capture["fees"].append(dict(self.capture["fees"][0], exec_id="a.03"))
+        self.assertEqual(self.codes(), {"UNEXPECTED_FEE", "FEE_WITHOUT_OBSERVED_EXECUTION"})
+
+    def test_capture_ahead_of_oms_is_not_silently_accepted(self):
+        self.add_correction()
+        self.journal["events"] = self.journal["events"][:10]
+        self.assertEqual(self.report()["status"], "MISMATCH")
+        self.assertTrue({"MISSING_EXECUTION", "UNEXPECTED_EXECUTION"} <= self.codes())
+
+    def test_ambiguous_families_never_match(self):
+        self.add_correction()
+        row = self.capture["executions"][0]
+        cases = [
+            (dict(row, exec_id="a.010"), "EXECUTION_REVISION_NUMBER_COLLISION"),
+            (dict(row, exec_id="a.unparsed"), "UNSUPPORTED_EXECUTION_ID"),
+            (dict(row, exec_id="a.3", side="SELL"), "EXECUTION_REVISION_IDENTITY_CONFLICT"),
+            (dict(row, exec_id="a.3", symbol="US:OTHER"), "EXECUTION_REVISION_IDENTITY_CONFLICT"),
+            (dict(row, exec_id="a.3", perm_id="812345679"), "EXECUTION_REVISION_IDENTITY_CONFLICT"),
+            (dict(row, exec_id="a.2", qty=41), "CONFLICTING_EXECUTION_ROWS"),
+        ]
+        for ambiguous, code in cases:
+            with self.subTest(ambiguous=ambiguous):
+                self.capture["executions"].append(ambiguous)
+                r = self.report()
+                self.assertEqual(r["status"], "INCOMPLETE")
+                self.assertIn(code, self.codes())
+                self.assertEqual(r["execution_revisions"]["superseded_by"], {})
+                self.assertNotIn("b.1", r["execution_revisions"]["unresolved_ids"])
+                self.assertIn("a.10", r["execution_revisions"]["unresolved_ids"])
+                self.assertEqual(r["observed_execution_count"], 1)
+                self.capture["executions"].pop()
+
+    def test_malformed_archive_does_not_bypass_row_validation(self):
+        self.add_correction()
+        self.capture["executions"][1]["qty"] = -1
+        with self.assertRaisesRegex(ValueError, "whole-share"):
+            self.report()
 
     def test_wrong_price_direction_and_symbol_detected_by_exact_exec_id(self):
         self.capture["executions"][0].update(price="10", side="SELL", symbol="US:OTHER")
