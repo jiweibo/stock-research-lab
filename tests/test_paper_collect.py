@@ -40,6 +40,41 @@ class CallbackReplayTests(unittest.TestCase):
                                                      "through": STAMP + "03Z"})
         self.assertEqual(c["fees"][0]["exec_id"], "a.1")
 
+    def test_revision_fee_check_uses_active_full_id_but_keeps_receipts(self):
+        tape = load()
+        events = tape["events"]
+        old_fee = next(e for e in events if e["channel"] == "fees" and e["kind"] == "row")
+        old_exec = next(e for e in events if e["channel"] == "executions" and e["kind"] == "row")
+        new_exec = dict(old_exec, at=STAMP + "07Z", payload=dict(old_exec["payload"], exec_id="a.02"))
+        events.insert(events.index(old_exec), new_exec)  # Corrected callback arrives first.
+        events.append(dict(old_fee, at=STAMP + "10Z", payload=dict(old_fee["payload"], exec_id="b.1")))
+        result = paper_collect.normalize(tape)
+        self.assertIn("FEES_MISSING_FOR_OBSERVED_EXECUTION", result["observation"]["findings"])
+        events.remove(old_fee)
+        events.append(dict(old_fee, at=STAMP + "10Z", payload=dict(old_fee["payload"], exec_id="a.02")))
+        result = paper_collect.normalize(tape)
+        self.assertNotIn("FEES_MISSING_FOR_OBSERVED_EXECUTION", result["observation"]["findings"])
+        self.assertEqual(result["observation"]["execution_revisions"],
+                         {"superseded_by": {"a.1": "a.02"}, "unresolved_ids": []})
+        self.assertEqual([r["exec_id"] for r in result["capture"]["executions"]],
+                         ["a.02", "a.1", "b.1"])
+        self.assertTrue(any(a.get("payload") == old_exec["payload"] and a["at"] == old_exec["at"]
+                            for a in result["observation"]["audit"]))
+        self.assertEqual(result["capture"]["coverage"]["executions"]["state"], "partial")
+
+    def test_callback_revision_collision_remains_visible_to_observer(self):
+        import paper_observe
+
+        tape = load()
+        first = next(e for e in tape["events"] if e["channel"] == "executions" and e["kind"] == "row")
+        tape["events"].append(dict(first, at=STAMP + "10Z", payload=dict(first["payload"], exec_id="a.01")))
+        result = paper_collect.normalize(tape)
+        self.assertIn("EXECUTION_REVISION_NUMBER_COLLISION", result["observation"]["findings"])
+        report = paper_observe.compare(json.loads(JOURNAL.read_text()), paper_collect.unpack(result))
+        self.assertEqual(report["execution_revisions"], result["observation"]["execution_revisions"])
+        self.assertEqual(report["status"], "INCOMPLETE")
+        self.assertIn("EXECUTION_REVISION_NUMBER_COLLISION", {f["code"] for f in report["findings"]})
+
     def test_1102_does_not_restore_orders_or_fee_continuity(self):
         tape = load()
         seq = next(i for i,e in enumerate(tape["events"]) if e["at"] == STAMP + "08Z")
