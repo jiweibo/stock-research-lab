@@ -80,6 +80,9 @@ emgm_sample() {
   test "$rc" -eq 2 && grep -q '"status": "INCOMPLETE"' "$tmp/emgm-reconcile.json"
 }
 check '东财掘金 SDK 查询文件只读转换、覆盖不足不通过' emgm_sample
+check '东财掘金终端脱敏验收与独立参照' "$py" stocklab.py paper-observe emgm-check \
+  examples/emgm-sdk-export-synthetic.json --witness examples/emgm-ui-witness-synthetic.json \
+  --require-ready --require-witness
 if ! "$py" -c 'import exchange_calendars' >/dev/null 2>&1; then
   skip '交易日历与双市场回测 CLI（缺少 exchange-calendars）'
 else

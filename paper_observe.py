@@ -271,9 +271,17 @@ def add_parser(commands):
         p.add_argument("journal", type=Path)
         p.add_argument("capture", type=Path)
         p.add_argument("--require-match", action="store_true", help="未完成离线匹配时返回退出码 2")
+    p = cmds.add_parser("emgm-check", help="仅本地检查终端采集证据，输出脱敏验收报告")
+    p.add_argument("sdk_export", type=Path)
+    p.add_argument("--witness", type=Path, help="可选的本地终端界面参照文件")
+    p.add_argument("--require-ready", action="store_true", help="结构和样本不可用时返回退出码 2")
+    p.add_argument("--require-witness", action="store_true", help="未看到参照样本时返回退出码 2")
 
 
 def main(args):
+    if args.observe_cmd == "emgm-check":
+        import paper_emgm_check
+        return paper_emgm_check.main(args)
     journal, journal_hash = read_input(args.journal)
     capture, capture_hash = read_input(args.capture)
     if args.observe_cmd == "emgm":

@@ -278,7 +278,7 @@ def sdk_price_decimal(value):
 def normalize_sdk_export(raw, digest):
     """Project manually saved, account-scoped SDK results; no SDK import or broker calls."""
     oms.fields(raw, ("schema", "environment", "account_id", "account_alias", "currency",
-                     "order_links", "link_gap", "queries"))
+                     "order_links", "link_gap", "queries"), ("capture_started_at",))
     oms.need(type(raw["schema"]) is int and raw["schema"] == 1, "unsupported SDK export schema")
     oms.need(raw["environment"] in ("synthetic", "paper"), "only synthetic or paper input")
     oms.need(raw["currency"] == "CNY", "SDK export must declare a CNY account")
@@ -344,6 +344,10 @@ def normalize_sdk_export(raw, digest):
     zone = ZoneInfo("Asia/Shanghai")
     dates = {at.astimezone(zone).date() for at in times}
     oms.need(len(dates) == 1, "SDK observations span more than one Shanghai date")
+    if "capture_started_at" in raw:
+        started = oms.moment(raw["capture_started_at"])
+        oms.need(started <= min(times) and started.astimezone(zone).date() in dates,
+                 "capture start precedes an incompatible observation window")
     return {
         "schema": 1, "source": SOURCE, "environment": raw["environment"], "account_alias": alias,
         "market": "CN", "session": dates.pop().isoformat(), "as_of": max(times).strftime("%Y-%m-%dT%H:%M:%SZ"),
