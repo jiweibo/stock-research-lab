@@ -70,6 +70,7 @@ def collect(context, api, settings, *, now=lambda: datetime.now(timezone.utc)):
     previous = now()
     oms.need(previous.tzinfo is not None and previous.utcoffset() is not None, "clock must be timezone-aware")
     session = previous.astimezone(zone).date()
+    started_at = previous.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def project(row, channel):
         oms.need(isinstance(row, Mapping) and row.get("account_id") == account,
@@ -115,7 +116,7 @@ def collect(context, api, settings, *, now=lambda: datetime.now(timezone.utc)):
 
     raw = {"schema": 1, "environment": "paper", "account_id": account, "account_alias": alias,
            "currency": "CNY", "order_links": dict(settings["order_links"]), "link_gap": False,
-           "queries": queries}
+           "queries": queries, "capture_started_at": started_at}
     body = (json.dumps(raw, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode("utf-8")
     oms.need(len(body) <= MAX_EXPORT, "SDK export exceeds 16 MiB")
     # Final path never overwrites an earlier capture. User-supplied directory
