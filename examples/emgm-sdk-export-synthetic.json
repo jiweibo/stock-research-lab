@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "environment": "synthetic",
+  "account_id": "synthetic-sdk-id",
+  "account_alias": "SYNTH-CN",
+  "currency": "CNY",
+  "link_gap": false,
+  "order_links": {"b": "counter-001"},
+  "queries": {
+    "orders": {
+      "received_at": "2026-09-30T01:30:08Z",
+      "data": [{"account_id": "synthetic-sdk-id", "order_id": "counter-001", "symbol": "SHSE.600001", "side": 1, "order_type": 1, "status": 3, "volume": 100, "filled_volume": 100, "price": 10.0}]
+    },
+    "executions": {
+      "received_at": "2026-09-30T01:30:09Z",
+      "data": [{"account_id": "synthetic-sdk-id", "order_id": "counter-001", "exec_id": "cb.1", "symbol": "SHSE.600001", "side": 1, "exec_type": 15, "volume": 100, "price": 10.0, "commission": 0.0}]
+    },
+    "positions": {
+      "received_at": "2026-09-30T01:30:10Z",
+      "data": [{"account_id": "synthetic-sdk-id", "symbol": "SHSE.600001", "side": 1, "volume": 200, "available": 200, "available_now": 100}]
+    },
+    "cash": {
+      "received_at": "2026-09-30T01:30:11Z",
+      "data": {"account_id": "synthetic-sdk-id", "available": 8995.0}
+    }
+  }
+}
