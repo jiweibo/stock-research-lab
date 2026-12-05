@@ -1,4 +1,4 @@
-# Stock Research Lab · 0.15.0
+# Stock Research Lab · 0.16.0
 
 独立的本地股票研究项目。不依赖 Raycast，默认不访问券商和交易账户，不生成或提交真实订单。可以用命令行管理自选、查看日线快照和 A 股/美股披露，手动同步两市日线并检查数据质量。核心 CLI 支持 Python 3.10+，建议用 Python 3.11 或 3.12 安装在线/日历依赖。主动取数命令会联网；可选 Paper 采集只连接本机 TWS 或 IB Gateway。冻结交易日历需要本地日历包；基于已冻结快照的回放和验证只需标准库。
 
@@ -358,3 +358,30 @@ IBKR 文档：[Paper 端口、只读选项](https://www.interactivebrokers.com/c
 - 采集包保留原始归一化回调和接收时点。输出的 `execution_revisions.superseded_by` 用完整 ID 说明替代关系；`unresolved_ids` 列出无法判定的记录。编号冲突（如 `.02` 与 `.2` 同时出现）、同 ID 内容冲突、订单/标的/方向不一致或无法解析的 ID 不猜测，返回 `INCOMPLETE`。
 - 手续费仍只认当前版本的完整 ID，旧费用不继承；没有对应成交的费用不按组名推断。采集完成标记不代表覆盖齐全。本版未验证真实 Paper 连接，不支持组合单或将作废成交当成零股更正。
 - 离线验证：`bash scripts/verify.sh`。回归用合成回报验证 `paper-observe ibkr … --require-match`：两笔有效部分成交合计 60 股，成交额 630.00 美元，含费成本 630.65 美元；缺少更正版本手续费时不能通过。
+
+## v0.16：东财掘金 A 股仿真证据与只读对账
+
+对应 **东财掘金量化终端的仿真账户**，不是东方财富 App 的普通模拟炒股，也不是 EMT 实盘。第一版只处理本地文件，不加载 SDK、不连接券商、不读密钥、不报撤单、不改账本。美股 IBKR Paper 流程不变。
+
+### 离线验收
+
+```bash
+# 独立完整合成证据：持仓 200 股、可卖 100 股，现金同口径为 8995 元。
+python3 stocklab.py paper-observe emgm examples/oms-cn-synthetic.json \
+  examples/emgm-paper-normalized-synthetic.json --require-match
+
+# 转换分时取得的 SDK 查询结果；本例预期 INCOMPLETE、退出码 2。
+mkdir -p data
+python3 stocklab.py paper-collect emgm-file examples/emgm-sdk-export-synthetic.json \
+  > data/emgm-capture.json
+python3 stocklab.py paper-observe emgm examples/oms-cn-synthetic.json \
+  data/emgm-capture.json --require-match
+```
+
+### SDK 查询记录如何进工具
+
+1. 将已在明确的**单一仿真账户**中取得的 SDK 查询结果装入样例的 JSON 外层。以 [交易查询](https://emt.18.cn/api/quant-help/python/trade_data.html) 和 [交易回报](https://emt.18.cn/api/quant-help/python/python_trade_event.html) 为字段参考，保留各通道实际接收时间 `received_at`（UTC）、原始 `account_id` 与柜台 `order_id`、完整 `exec_id`。`orders`、`executions`、`positions` 是列表，`cash` 是一个对象；没取到的通道不要填空来冒充已查询。原始 JSON 仅保存在本地，转换产物不复制账户号字段或账户名，但仍可能含成交标识和持仓，请勿上传真实记录到公开仓库。
+2. 转换器将每个通道标为部分覆盖，保留查询接收时点和原文件 SHA-256。账号不一致或回报中缺失账号 ID 时拒绝转换，不按别名、策略名或持仓猜匹配；也不拼接跨上海日期的查询。金额使用可精确表示的十进制（最多六位小数），遇到 SDK 浮点尾差不静默四舍五入。订单映射 `order_links` 从本地订单 ID 到明确对应的柜台 `order_id`；不能用相同股票或数量代替。
+3. 成交与费用按完整 ID 分开核对；不同分笔共用柜台订单号也不合并成一笔。撤单拒绝不是成交或撤单终态，待报或状态不清不当作成功，回报重复不重复计入；同 ID 内容冲突、证据过时或采集期间存在断线均不能报匹配。不会把 SDK 回报示例的 `commission=0` 当作费用已确认，也不会把柜台可用资金或未冻结仓位直接当作 OMS 现金或 T+1 可卖量。
+
+独立规范化文件可按样例另行提供真正同口径的费用、现金和结算可卖数量，并按通道声明覆盖范围。只有同一上海日期、一个账户、沪深 A 股整股限价单在本版范围内；不验证实际证券主档、交易所撮合或真实手续费。即使 `MATCHED_OFFLINE`，也只能说明这两份本地文件一致，不证明券商会话或自动解除 OMS 风控。真实仿真终端的 SDK、账户权限、报文字段及 Mac/Windows 兼容性尚未验证。官方 `MODE_LIVE` 同时用于仿真和实盘，不能作为仿真身份判据；没有绑定证明时不打开直连入口。[仿真终端指南](https://emt.18.cn/api/quant-help/guide/guide.html) · [SDK 模式](https://emt.18.cn/api/quant-help/python/python_basic.html)。
