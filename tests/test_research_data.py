@@ -110,6 +110,28 @@ class ResearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'重复版本'):
             r.validate(self.data)
 
+    def test_freeze_and_open_reject_close_on_wrong_day(self):
+        sessions = [dict(day='2025-07-01', close_at=r.time('2025-07-01T20:00:00Z'),
+                         decision_at=r.time('2025-07-01T21:30:00Z'))]
+        args = (self.data, 'us-demo-01', 'synthetic', 'synthetic', '2025-07-01', '2025-07-02')
+
+        def schedule(*_):
+            return copy.deepcopy(sessions), 'test-calendar'
+
+        snap = r.freeze(*args, schedule=schedule)
+        sessions[0].update(close_at=r.time('2025-07-02T20:00:00Z'),
+                           decision_at=r.time('2025-07-02T21:30:00Z'))
+        with self.assertRaisesRegex(ValueError, '收盘日期'):
+            r.freeze(*args, schedule=schedule)
+        snap['sessions'] = sessions
+        snap.pop('snapshot_sha256')
+        snap['snapshot_sha256'] = r.fingerprint(snap)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'snapshot.json'
+            path.write_text(json.dumps(snap))
+            with self.assertRaisesRegex(ValueError, '收盘日期'):
+                r.open_snapshot(path)
+
     def test_apply_split_refuses_unmodeled_fractional_shares(self):
         days=['2025-07-01','2025-07-02','2025-07-03']
         action={'kind':'split','numerator':1,'denominator':2,'id':'reverse'}

@@ -467,7 +467,8 @@ class Journal:
 
 
 def replay(source):
-    with localcontext(prec=50):
+    with localcontext() as context:
+        context.prec = 50
         return _replay(source)
 
 

@@ -4,7 +4,7 @@ import json
 import re
 from collections import defaultdict
 from dataclasses import asdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
 
@@ -190,6 +190,29 @@ def sessions(inst, start, end):
     return rows,label
 
 
+def validate_sessions(stamps, start, end):
+    start, end = day(start), day(end)
+    if start >= end:
+        raise ValueError('冻结起始日期须早于结束日期')
+    if not isinstance(stamps, list) or not stamps:
+        raise ValueError('冻结交易日为空')
+    days = []
+    for stamp in stamps:
+        fields(stamp, ('day', 'close_at', 'decision_at'))
+        session_day = day(stamp['day'])
+        close_at, decision_at = stamp['close_at'], stamp['decision_at']
+        if time(close_at) != close_at or time(decision_at) != decision_at:
+            raise ValueError('冻结时钟须使用规范 UTC 格式')
+        close = datetime.fromisoformat(close_at.replace('Z', '+00:00'))
+        decision = datetime.fromisoformat(decision_at.replace('Z', '+00:00'))
+        if close.date().isoformat() != session_day or decision - close != market.CLOSE_BUFFER:
+            raise ValueError('冻结收盘日期或决策时点无效')
+        days.append(session_day)
+    if days != sorted(set(days)) or not start <= days[0] <= days[-1] <= end:
+        raise ValueError('冻结交易日顺序或范围错误')
+    return days
+
+
 def freeze(data, ident, source, listing_source, start, end, schedule=sessions, action_source=None):
     data=validate(data)
     selected=next((v for v in data['instruments'] if v['id']==ident),None)
@@ -201,6 +224,7 @@ def freeze(data, ident, source, listing_source, start, end, schedule=sessions, a
     token(listing_source)
     action_source=token(source if action_source is None else action_source)
     window, label=schedule(selected,start,end)
+    validate_sessions(window, start, end)
     body=dict(schema_version=SCHEMA,dataset=data,instrument_id=ident,price_source=source,listing_source=listing_source,
               action_source=action_source,window=dict(start=start,end=end),sessions=window,calendar=label)
     return dict(body,snapshot_sha256=fingerprint(body))
@@ -221,21 +245,8 @@ def open_snapshot(path):
     token(snap['action_source'])
     if checked != snap['dataset']:
         raise ValueError('研究快照数据不是规范形式')
-    stamps=snap['sessions']
-    if not isinstance(stamps,list) or not stamps:
-        raise ValueError('冻结交易日为空')
     fields(snap['window'],('start','end'))
-    days=[]
-    for stamp in stamps:
-        fields(stamp,('day','close_at','decision_at'))
-        if time(stamp['close_at']) != stamp['close_at'] or time(stamp['decision_at']) != stamp['decision_at']:
-            raise ValueError('冻结时钟无效')
-        if datetime.fromisoformat(stamp['decision_at'].replace('Z','+00:00')) - datetime.fromisoformat(
-                stamp['close_at'].replace('Z','+00:00')) != timedelta(minutes=90):
-            raise ValueError('冻结决策时点无效')
-        days.append(day(stamp['day']))
-    if days!=sorted(set(days)) or not day(snap['window']['start'])<=days[0]<=days[-1]<=day(snap['window']['end']):
-        raise ValueError('冻结交易日顺序或范围错误')
+    validate_sessions(snap['sessions'], snap['window']['start'], snap['window']['end'])
     return snap
 
 
@@ -245,21 +256,38 @@ def listing_at(rows, day_, at, source):
 
 
 def run_inputs(snap):
-    ident=snap['instrument_id']
-    data=snap['dataset']
-    inst=next(x for x in data['instruments'] if x['id']==ident)
-    sect={k:[r for r in data[k] if r['instrument_id']==ident] for k in ('listings','prices','actions')}
+    ident = snap['instrument_id']
+    return run_inputs_many(
+        snap['dataset'], (ident,), snap['sessions'], price_source=snap['price_source'],
+        listing_source=snap['listing_source'], action_source=snap['action_source'],
+    )[ident]
+
+
+def run_inputs_many(dataset, instrument_ids, stamps, *, price_source, listing_source, action_source):
+    """Select PIT inputs for instruments sharing a session clock."""
+    sources = dict(listings=listing_source, prices=price_source, actions=action_source)
+    sections = {ident: {key: [] for key in sources} for ident in instrument_ids}
+    instruments = {row['id']: row for row in dataset['instruments'] if row['id'] in sections}
+    if instruments.keys() != sections.keys():
+        raise ValueError('冻结主标的不存在')
+    for section, source in sources.items():
+        for row in dataset[section]:
+            ident = row['instrument_id']
+            if ident in sections and row['source'] == source:
+                sections[ident][section].append(row)
+    clock = {tick['day']: tick for tick in stamps}
+    return {ident: _select_inputs(instruments[ident], parts, clock, listing_source)
+            for ident, parts in sections.items()}
+
+
+def _select_inputs(inst, sect, clock, listing_source):
     rows=defaultdict(list)
     for row in sect['prices']:
-        if row['source']==snap['price_source']:
-            rows[row['day']].append(row)
-    clock={v['day']:v for v in snap['sessions']}
+        rows[row['day']].append(row)
     first,last=min(clock),max(clock)
     actions=defaultdict(list)
     action_terms=set()
     for e in sect['actions']:
-        if e['source']!=snap['action_source']:
-            continue
         d=e['effective_day']
         if not first<=d<=last:
             continue
@@ -278,7 +306,7 @@ def run_inputs(snap):
         actions[d].append(e)
     selected, marks, signal_marks = [], [], []
     for d, tick in clock.items():
-        matches=listing_at(sect['listings'],d,tick['decision_at'],snap['listing_source'])
+        matches=listing_at(sect['listings'],d,tick['decision_at'],listing_source)
         if len(matches)!=1:
             raise ValueError(f'{d} 缺唯一、当时可见的上市代码；不跨越上市/退市缺口')
         current=[r for r in rows[d] if tick['close_at']<=r['available_at']<=tick['decision_at']]
