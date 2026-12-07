@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "source": "emgm-sdk-normalized",
+  "environment": "synthetic",
+  "account_alias": "SYNTH-CN",
+  "market": "CN",
+  "session": "2026-09-30",
+  "as_of": "2026-09-30T01:30:08Z",
+  "link_gap": false,
+  "coverage": {
+    "orders": {"state": "complete", "since": "2026-09-30T01:30:00Z", "through": "2026-09-30T01:30:08Z"},
+    "executions": {"state": "complete", "since": "2026-09-30T01:30:00Z", "through": "2026-09-30T01:30:08Z"},
+    "fees": {"state": "complete", "since": "2026-09-30T01:30:00Z", "through": "2026-09-30T01:30:08Z"},
+    "positions": {"state": "complete", "since": "2026-09-30T01:30:08Z", "through": "2026-09-30T01:30:08Z"},
+    "sellable": {"state": "complete", "since": "2026-09-30T01:30:08Z", "through": "2026-09-30T01:30:08Z"},
+    "cash": {"state": "complete", "since": "2026-09-30T01:30:08Z", "through": "2026-09-30T01:30:08Z"}
+  },
+  "order_links": {"b": "counter-001"},
+  "orders": [
+    {"order_id": "counter-001", "symbol": "SHSE.600001", "side": 1, "order_type": 1, "status": 3, "volume": 100, "filled_volume": 100, "price": "10"}
+  ],
+  "executions": [
+    {"order_id": "counter-001", "exec_id": "cb.1", "symbol": "SHSE.600001", "side": 1, "exec_type": 15, "volume": 100, "price": "10"}
+  ],
+  "fees": [{"exec_id": "cb.1", "currency": "CNY", "amount": "5"}],
+  "positions": [{"symbol": "SHSE.600001", "volume": 200}],
+  "sellable": {"basis": "settlement_sellable_before_reservation", "rows": [{"symbol": "SHSE.600001", "volume": 100}]},
+  "cash": {"basis": "opening_settled_less_buy_gross_and_known_fees_no_sale_credit", "currency": "CNY", "amount": "8995"}
+}

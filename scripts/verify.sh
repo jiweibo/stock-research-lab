@@ -69,6 +69,20 @@ collector_sample() {
   test "$rc" -eq 2 && grep -q '"status": "INCOMPLETE"' "$tmp/collector-reconcile.json"
 }
 check 'IBKR Paper 异步回调只读采集、覆盖不足不通过' collector_sample
+check '东财掘金 A 股仿真合成证据对账' "$py" stocklab.py paper-observe emgm \
+  examples/oms-cn-synthetic.json examples/emgm-paper-normalized-synthetic.json --require-match
+emgm_sample() {
+  "$py" stocklab.py paper-collect emgm-file examples/emgm-sdk-export-synthetic.json \
+    > "$tmp/emgm.json" || return 1
+  local rc=0
+  "$py" stocklab.py paper-observe emgm examples/oms-cn-synthetic.json "$tmp/emgm.json" \
+    --require-match > "$tmp/emgm-reconcile.json" || rc=$?
+  test "$rc" -eq 2 && grep -q '"status": "INCOMPLETE"' "$tmp/emgm-reconcile.json"
+}
+check '东财掘金 SDK 查询文件只读转换、覆盖不足不通过' emgm_sample
+check '东财掘金终端脱敏验收与独立参照' "$py" stocklab.py paper-observe emgm-check \
+  examples/emgm-sdk-export-synthetic.json --witness examples/emgm-ui-witness-synthetic.json \
+  --require-ready --require-witness
 if ! "$py" -c 'import exchange_calendars' >/dev/null 2>&1; then
   skip '交易日历与双市场回测 CLI（缺少 exchange-calendars）'
 else

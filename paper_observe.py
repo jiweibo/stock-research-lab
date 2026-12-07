@@ -254,30 +254,44 @@ def side(value):
     return value
 
 
-def read_input(path):
+def read_input(path, *, parse_float=None):
     with path.open("rb") as f:
         raw = f.read(16 * 1024 * 1024 + 1)
     oms.need(len(raw) <= 16 * 1024 * 1024, "input exceeds 16 MiB")
-    obj = json.loads(raw.decode("utf-8"), object_pairs_hook=oms.json_object)
+    obj = json.loads(raw.decode("utf-8"), object_pairs_hook=oms.json_object, parse_float=parse_float)
     return obj, hashlib.sha256(raw).hexdigest()
 
 
 def add_parser(commands):
     root = commands.add_parser("paper-observe", help="从本地文件只读比对券商模拟账户记录")
     cmds = root.add_subparsers(dest="observe_cmd", required=True)
-    p = cmds.add_parser("ibkr", help="比对 IBKR 归一化文件和本地 OMS 日志")
-    p.add_argument("journal", type=Path)
-    p.add_argument("capture", type=Path)
-    p.add_argument("--require-match", action="store_true", help="未完成离线匹配时返回退出码 2")
+    for name, help_text in (("ibkr", "比对 IBKR 归一化文件和本地 OMS 日志"),
+                            ("emgm", "比对东财掘金仿真归一化文件和 A 股 OMS 日志")):
+        p = cmds.add_parser(name, help=help_text)
+        p.add_argument("journal", type=Path)
+        p.add_argument("capture", type=Path)
+        p.add_argument("--require-match", action="store_true", help="未完成离线匹配时返回退出码 2")
+    p = cmds.add_parser("emgm-check", help="仅本地检查终端采集证据，输出脱敏验收报告")
+    p.add_argument("sdk_export", type=Path)
+    p.add_argument("--witness", type=Path, help="可选的本地终端界面参照文件")
+    p.add_argument("--require-ready", action="store_true", help="结构和样本不可用时返回退出码 2")
+    p.add_argument("--require-witness", action="store_true", help="未看到参照样本时返回退出码 2")
 
 
 def main(args):
+    if args.observe_cmd == "emgm-check":
+        import paper_emgm_check
+        return paper_emgm_check.main(args)
     journal, journal_hash = read_input(args.journal)
     capture, capture_hash = read_input(args.capture)
-    if isinstance(capture, dict) and "format" in capture:
-        from paper_collect import unpack
-        capture = unpack(capture)
-    report = compare(journal, capture)
+    if args.observe_cmd == "emgm":
+        import paper_emgm
+        report = paper_emgm.compare(journal, capture)
+    else:
+        if isinstance(capture, dict) and "format" in capture:
+            from paper_collect import unpack
+            capture = unpack(capture)
+        report = compare(journal, capture)
     report["input_sha256"] = {"journal": journal_hash, "capture": capture_hash}
     print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
     return 2 if args.require_match and report["status"] != "MATCHED_OFFLINE" else 0

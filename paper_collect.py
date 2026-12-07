@@ -1,6 +1,7 @@
 """One-shot IBKR Paper observation. Completion markers do not certify coverage."""
 import json
 from collections import defaultdict
+from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -222,10 +223,12 @@ def unpack(bundle):
 
 
 def add_parser(commands):
-    root = commands.add_parser("paper-collect", help="观察 IBKR Paper 回调，不操作订单")
+    root = commands.add_parser("paper-collect", help="采集或转换券商模拟盘观察记录，不操作订单")
     sub = root.add_subparsers(dest="collect_cmd", required=True)
     p = sub.add_parser("replay", help="离线重放模拟/已保存的规范化回调")
     p.add_argument("tape", type=Path)
+    emgm = sub.add_parser("emgm-file", help="从本地东财掘金仿真 SDK 查询记录生成观察文件")
+    emgm.add_argument("export", type=Path)
     live = sub.add_parser("ibkr", help="显式启用本机 IBKR Paper 只读观察")
     live.add_argument("--port", type=int, choices=(7497, 4002), required=True)
     live.add_argument("--client-id", type=int, required=True)
@@ -240,6 +243,10 @@ def main(args):
         data, digest = read_input(args.tape)
         report = normalize(data)
         report["input_sha256"] = digest
+    elif args.collect_cmd == "emgm-file":
+        from paper_emgm import normalize_sdk_export
+        data, digest = read_input(args.export, parse_float=Decimal)
+        report = normalize_sdk_export(data, digest)
     else:
         from paper_tws import collect_local
         links = read_input(args.order_links)[0] if args.order_links else {}
