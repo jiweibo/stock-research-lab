@@ -250,7 +250,8 @@ class OMS(unittest.TestCase):
         self.assertEqual(r["sellable_available"], {"US:DEMO": 7})
 
     def test_decimal_context_does_not_change_results(self):
-        with localcontext(prec=3):
+        with localcontext() as context:
+            context.prec = 3
             r = oms.replay(sample())
         self.assertEqual(r["orders"]["o1"]["net"], "620.60")
         self.assertEqual(r["reconciliation"]["status"], "MATCHED")
