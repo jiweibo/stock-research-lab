@@ -1,0 +1,33 @@
+{
+  "start": "2026-06-29",
+  "end": "2026-07-08",
+  "price_source": "synthetic",
+  "listing_source": "synthetic",
+  "action_source": "synthetic",
+  "books": {
+    "CN": {
+      "capital": "10000",
+      "weights": {"cn-demo-a": "0.5", "cn-demo-b": "0.5"},
+      "rebalance_every": 1,
+      "strategy": {"name": "dual_sma", "params": {"fast": 2, "slow": 3}},
+      "fee_bps": "0",
+      "sell_fee_bps": "0",
+      "min_fee": "1",
+      "slippage_bps": "0",
+      "blocks": [],
+      "settlement_days": null
+    },
+    "US": {
+      "capital": "1001",
+      "weights": {"us-demo-a": "0.5", "us-demo-b": "0.5"},
+      "rebalance_every": 1,
+      "strategy": {"name": "momentum", "params": {"lookback": 2}},
+      "fee_bps": "0",
+      "sell_fee_bps": "0",
+      "min_fee": "1",
+      "slippage_bps": "0",
+      "blocks": [],
+      "settlement_days": null
+    }
+  }
+}
