@@ -196,6 +196,35 @@ class PortfolioTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'权重'):
             p.freeze(data,plan,schedule(JUL))
 
+    def test_book_input_scan_preserves_instrument_and_source_isolation(self):
+        class ScanCount(list):
+            scans = 0
+
+            def __iter__(self):
+                self.scans += 1
+                return super().__iter__()
+
+        data, plan = fixture()
+        ident, day = 'us-demo-a', '2026-06-29'
+        data['prices'].append(dict(old_price(data, ident, day), source='other', close='12',
+                                   available_at=day + 'T21:00:00Z'))
+        data['listings'].append(dict(
+            next(row for row in data['listings'] if row['instrument_id'] == ident), source='other',
+        ))
+        data['actions'].append(dict(instrument_id=ident, source='other', id='alternate-split',
+                                    kind='split', available_at=day + 'T12:00:00Z',
+                                    effective_day=day, numerator=2, denominator=1))
+        snap = p.freeze(data, plan, schedule(JUL))
+        sections = ('prices', 'listings', 'actions')
+        for section in sections:
+            snap['dataset'][section] = ScanCount(snap['dataset'][section])
+
+        _, feeds = p.load_book(snap, 'US', snap['spec']['books']['US'])
+        self.assertEqual(list(feeds), [ident, 'us-demo-b'])
+        self.assertEqual([feed[0][0]['close'] for feed in feeds.values()], ['9', '10'])
+        self.assertEqual(feeds[ident][0][0]['action_ids'], [])
+        self.assertEqual([snap['dataset'][section].scans for section in sections], [1, 1, 1])
+
     def test_explicit_fixed_and_sma_match_legacy_books(self):
         data, plan = fixture()
         plan['books']['US']['sma_lookback'] = 2

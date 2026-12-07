@@ -250,6 +250,9 @@ python3 stocklab.py research verify-run --snapshot "$work/snapshot.json" --run "
 
 ```bash
 bash scripts/verify.sh
+# 安装已验证版本的日历包并要求完整离线验收：
+python3 -m pip install -r requirements-calendar.txt
+bash scripts/verify.sh --require-calendars
 # 使用已安装 AKShare 和 exchange-calendars 的 Python；真实请求须显式启用：
 bash scripts/verify.sh --live-cn --live-us
 # 设置 STOCKLAB_SEC_CONTACT 为自己的联系邮箱之后：
@@ -260,13 +263,15 @@ v0.3 云端实测：腾讯返回 3 条贵州茅台日线、巨潮返回同一时
 
 验收脚本只使用临时数据库，不覆盖已有行情，不安装包，不接券商。离线脚本默认不发任何请求；测试使用 Mock，未装日历库时跳过真实交易日历用例。同步限流、SEC 403、巨潮超过 35 秒都会提示原因并保留缓存。模拟账本使用独立临时库验收，不接券商或下实盘订单。
 
+完整离线验收覆盖单标的回测、旧组合计划和显式策略配置。GitHub Actions 在 Linux 检查 Python 3.10 标准库路径，并在 Linux 和 macOS 用 Python 3.12 运行完整离线验收。
+
 ## v0.11：A 股 / 美股多资产组合回放
 
 v0.10 的单标的 `research` 不变。新的 `portfolio` 读取同样的时点数据格式（未复权价格、上市代码历史、公司行动），将组合参数和各市场本地交易日历一同冻结。在每个市场分别估值、生成调仓计划和模拟成交；同一市场多个标的共享现金，人民币和美元严格分账，没有隐式换汇或合并净值。
 
 ```bash
 # 新建快照需要日历包，复跑和验证则只需 Python 标准库与冻结快照。
-python3 -m pip install 'exchange-calendars==4.13.4'
+python3 -m pip install -r requirements-calendar.txt
 bash scripts/portfolio-demo.sh
 
 # 若需保留产物，改用这些命令，文件名须未被占用：

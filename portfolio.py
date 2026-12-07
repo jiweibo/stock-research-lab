@@ -4,7 +4,6 @@ import inspect
 import json
 from bisect import bisect_right
 from copy import deepcopy
-from datetime import datetime, timedelta
 from decimal import Context, Decimal, localcontext
 from importlib import import_module
 from pathlib import Path
@@ -101,21 +100,9 @@ def validate_clocks(dataset, spec, clocks):
         ticks = clock['sessions']
         if not isinstance(ticks, list) or len(ticks) < 2:
             raise ValueError(f'{market} 组合回测至少需要两个交易日')
-        days = []
-        for tick in ticks:
-            pit.fields(tick, ('day', 'close_at', 'decision_at'))
-            d = pit.day(tick['day'])
-            if not spec['start'] <= d <= spec['end']:
-                raise ValueError('交易日不在冻结区间')
-            close, decision = [datetime.fromisoformat(pit.time(tick[k]).replace('Z', '+00:00'))
-                               for k in ('close_at', 'decision_at')]
-            if close.date().isoformat() != d or decision - close != timedelta(minutes=90):
-                raise ValueError('组合冻结时钟无效')
-            if any(pit.time(tick[k]) != tick[k] for k in ('close_at', 'decision_at')):
-                raise ValueError('组合冻结时钟不是规范 UTC')
-            days.append(d)
-        if days != sorted(set(days)) or any(row['day'] not in days for row in cfg['blocks']):
-            raise ValueError('交易日重复、无序或成交限制用错日历')
+        days = set(pit.validate_sessions(ticks, spec['start'], spec['end']))
+        if any(row['day'] not in days for row in cfg['blocks']):
+            raise ValueError('成交限制用错日历')
         if any(i not in instruments or instruments[i]['market'] != market for i in cfg['weights']):
             raise ValueError('组合标的不存在或不属于该分账')
 
@@ -155,15 +142,13 @@ def open_snapshot(path, *, registry=strategies.BUILTINS):
 
 
 def load_book(snap, market, cfg):
-    clock = snap['clocks'][market]
-    calendar = clock['sessions']
+    calendar = snap['clocks'][market]['sessions']
     spec = snap['spec']
-    feeds = {}
-    for ident in cfg['weights']:
-        view = dict(dataset=snap['dataset'], instrument_id=ident, sessions=calendar,
-                    **{k: spec[k] for k in ('price_source','listing_source','action_source')})
-        feeds[ident] = pit.run_inputs(view)[1:]
-    return calendar, feeds
+    inputs = pit.run_inputs_many(
+        snap['dataset'], cfg['weights'], calendar, price_source=spec['price_source'],
+        listing_source=spec['listing_source'], action_source=spec['action_source'],
+    )
+    return calendar, {ident: feed[1:] for ident, feed in inputs.items()}
 
 
 def simulate(snap, market, cfg, *, registry=strategies.BUILTINS):

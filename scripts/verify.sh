@@ -3,13 +3,14 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 py="${PYTHON:-python3}"
-cn=0; us=0; sec=0; failures=0
+cn=0; us=0; sec=0; require_calendars=0; failures=0
 for flag in "$@"; do
   case "$flag" in
     --live-cn) cn=1 ;;
     --live-us) us=1 ;;
     --live-sec) sec=1 ;;
-    *) printf '%s\n' "Usage: bash scripts/verify.sh [--live-cn] [--live-us] [--live-sec]" >&2; exit 2 ;;
+    --require-calendars) require_calendars=1 ;;
+    *) printf '%s\n' "Usage: bash scripts/verify.sh [--require-calendars] [--live-cn] [--live-us] [--live-sec]" >&2; exit 2 ;;
   esac
 done
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/stocklab-check.XXXXXX")" || exit 1
@@ -83,8 +84,13 @@ check '东财掘金 SDK 查询文件只读转换、覆盖不足不通过' emgm_s
 check '东财掘金终端脱敏验收与独立参照' "$py" stocklab.py paper-observe emgm-check \
   examples/emgm-sdk-export-synthetic.json --witness examples/emgm-ui-witness-synthetic.json \
   --require-ready --require-witness
-if ! "$py" -c 'import exchange_calendars' >/dev/null 2>&1; then
-  skip '交易日历与双市场回测 CLI（缺少 exchange-calendars）'
+if ! calendar_error=$("$py" -c 'import exchange_calendars' 2>&1); then
+  if [ "$require_calendars" -eq 1 ]; then
+    printf '%s\n' 'FAIL 交易日历依赖' "$calendar_error" >&2
+    failures=$((failures+1))
+  else
+    skip '依赖交易日历的离线验收（exchange-calendars 不可用）'
+  fi
 else
   backtest_sample() {
     run import-csv examples/backtest-synthetic.csv --source synthetic --basis raw &&
@@ -99,6 +105,7 @@ else
   check '两市 FIFO 盈亏及 CSV 导出' env PYTHON="$py" bash scripts/paper-cost-demo.sh
   check '两市持仓估值、风险概览和报价缺失' "$py" scripts/paper-value-demo.py
   check '两市时点数据冻结及回测复现' env PYTHON="$py" bash scripts/research-demo.sh
+  check '两市组合回放与策略配置复验' env PYTHON="$py" bash scripts/portfolio-demo.sh
 fi
 if [ "$cn" -eq 1 ]; then
   cn_prices() { run fetch-a CN:600519 --start 2026-04-16 --end 2026-04-20 && has bars CN:600519; }
