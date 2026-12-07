@@ -1,4 +1,4 @@
-# Stock Research Lab · 0.14.0
+# Stock Research Lab · 0.18.0
 
 独立的本地股票研究项目。不依赖 Raycast，默认不访问券商和交易账户，不生成或提交真实订单。可以用命令行管理自选、查看日线快照和 A 股/美股披露，手动同步两市日线并检查数据质量。核心 CLI 支持 Python 3.10+，建议用 Python 3.11 或 3.12 安装在线/日历依赖。主动取数命令会联网；可选 Paper 采集只连接本机 TWS 或 IB Gateway。冻结交易日历需要本地日历包；基于已冻结快照的回放和验证只需标准库。
 
@@ -314,7 +314,7 @@ python3 stocklab.py paper-observe ibkr \
 
 这条命令比较两个分开的本地输入：v0.12 OMS 事件日志，以及一份独立采集并归一化的 IBKR Paper 快照。样例是合成文件，不是 IBKR 原生导出；该版本不采集回调、不读取原生 Flex/CSV、不装券商 SDK，也不联网、写数据库、下单或解除 OMS 的风控锁。限单账户、单个纽约日期、美股整股、USD 长仓限价单；A 股原有离线 OMS 保留，券商适配不在本版。
 
-- **核对什么。** 用显式提供的一对一 `order_links` 连接本地订单号和 IBKR 的 `permId`；不按 API 客户端订单号、股票代码或成交数量猜。开放订单和已完成订单分开；确认终态才认撤单，`Inactive` 等未映射值列为异常。成交按完整 `execId` 比对订单、标的、方向、数量和价格；费用按完整 ID 和币种另行比对。采集预处理应只给出当前有效成交版本，不能截断后缀或把旧版费用移给新版。期末独立比对持仓、可卖量及同口径现金。
+- **核对什么。** 用显式提供的一对一 `order_links` 连接本地订单号和 IBKR 的 `permId`；不按 API 客户端订单号、股票代码或成交数量猜。开放订单和已完成订单分开；确认终态才认撤单，`Inactive` 等未映射值列为异常。成交按完整 `execId` 比对订单、标的、方向、数量和价格；费用按完整 ID 和币种另行比对。必须保留完整成交 ID，不能截断后缀或把旧版费用移给新版；v0.15 可同时接收保留的历史版本。期末独立比对持仓、可卖量及同口径现金。
 - **覆盖怎么填。** 见样例五个 `coverage` 区块。每个数据通道独立声明 `complete`、`partial` 或 `unavailable`；完整历史须从 OMS 期初覆盖到共同 `as_of`，账户快照须与该时间一致。任何采集空档、跨日历史不足或不确定费报都标不完整；不要把空快照当作零成交，也不要从不同采样时点填成同一时点。如果未能可靠获得 v0.12 使用的现金口径（期初已交收现金扣买入额及已知费用，不计卖出回款），请保留真实口径标签，工具会返回不完整，而不是假定券商购买力等同。
 - **怎么看输出。** `MATCHED_OFFLINE` 仅说明声明覆盖范围内的两份文件一致；不认证来源、账户、覆盖或采样原子性，不代表实盘就绪。 `MISMATCH` 是完整性声明下仍有差异，`INCOMPLETE` 是至少一项证据不充分；两者都可附带差异字段。 `local_oms_interlock` 单列，文件比对永远不会解除它。加 `--require-match` 时，未匹配返回 2，格式或读入错误返回 1；两个输入 SHA-256 随结果输出。真实日志、账户标识及成交文件请只放在本地 `data/`，不要提交到公开仓库。
 
@@ -351,3 +351,82 @@ python3 stocklab.py paper-collect ibkr --port 7497 --client-id 91 \
 连接固定为 127.0.0.1、默认 Paper 端口、非零客户端 ID；还要求握手报告与指定的单个 Paper 账户完全一致。端口和账户格式不是服务器只读设置的证明，请自己确认。仅请求非绑定开放委托、当天可见的已完成委托、逐笔成交、账户摘要和持仓；没有下单、撤单、绑定或交易权限写操作。仅接收识别到的 USD 美股整股记录。可用 `--order-links PATH` 提供本地订单号与 `permId` 的 JSON 映射。输出虽不写原始账户号，仍含成交/委托标识和金额，请只保存在本地 `data/`。A 股券商未接入。
 
 IBKR 文档：[Paper 端口、只读选项](https://www.interactivebrokers.com/campus/trading-lessons/installing-configuring-tws-for-the-api/?retakeFinal=1)、[账户摘要](https://www.interactivebrokers.com/docs/tws-api/doc/accounts/summary)、[持仓回报](https://www.interactivebrokers.com/docs/tws-api/doc/accounts/positions)、[连接状态](https://www.interactivebrokers.com/docs/tws-api/doc/error/codes)。
+
+## v0.15：IBKR Paper 成交更正与费用对账
+
+- 在同一账户、同一纽约日期、单腿美股整股成交的前提下，按 [IBKR 的 ExecId 更正规则](https://www.interactivebrokers.com/docs/tws-api/doc/order-management/execution-details)，只把最后一个点后的数字当版本号。同组以最高数字版本参与对账，和到达顺序无关；其他部分成交独立保留。仅适用于该 IBKR 输入，通用 OMS 仍使用显式 `family` / `revision`。
+- 采集包保留原始归一化回调和接收时点。输出的 `execution_revisions.superseded_by` 用完整 ID 说明替代关系；`unresolved_ids` 列出无法判定的记录。编号冲突（如 `.02` 与 `.2` 同时出现）、同 ID 内容冲突、订单/标的/方向不一致或无法解析的 ID 不猜测，返回 `INCOMPLETE`。
+- 手续费仍只认当前版本的完整 ID，旧费用不继承；没有对应成交的费用不按组名推断。采集完成标记不代表覆盖齐全。本版未验证真实 Paper 连接，不支持组合单或将作废成交当成零股更正。
+- 离线验证：`bash scripts/verify.sh`。回归用合成回报验证 `paper-observe ibkr … --require-match`：两笔有效部分成交合计 60 股，成交额 630.00 美元，含费成本 630.65 美元；缺少更正版本手续费时不能通过。
+
+## v0.16：东财掘金 A 股仿真证据与只读对账
+
+对应 **东财掘金量化终端的仿真账户**，不是东方财富 App 的普通模拟炒股，也不是 EMT 实盘。第一版只处理本地文件，不加载 SDK、不连接券商、不读密钥、不报撤单、不改账本。美股 IBKR Paper 流程不变。
+
+### 离线验收
+
+```bash
+# 独立完整合成证据：持仓 200 股、可卖 100 股，现金同口径为 8995 元。
+python3 stocklab.py paper-observe emgm examples/oms-cn-synthetic.json \
+  examples/emgm-paper-normalized-synthetic.json --require-match
+
+# 转换分时取得的 SDK 查询结果；本例预期 INCOMPLETE、退出码 2。
+mkdir -p data
+python3 stocklab.py paper-collect emgm-file examples/emgm-sdk-export-synthetic.json \
+  > data/emgm-capture.json
+python3 stocklab.py paper-observe emgm examples/oms-cn-synthetic.json \
+  data/emgm-capture.json --require-match
+```
+
+### SDK 查询记录如何进工具
+
+1. 将已在明确的**单一仿真账户**中取得的 SDK 查询结果装入样例的 JSON 外层。以 [交易查询](https://emt.18.cn/api/quant-help/python/trade_data.html) 和 [交易回报](https://emt.18.cn/api/quant-help/python/python_trade_event.html) 为字段参考，保留各通道实际接收时间 `received_at`（UTC）、原始 `account_id` 与柜台 `order_id`、完整 `exec_id`。`orders`、`executions`、`positions` 是列表，`cash` 是一个对象；没取到的通道不要填空来冒充已查询。原始 JSON 仅保存在本地，转换产物不复制账户号字段或账户名，但仍可能含成交标识和持仓，请勿上传真实记录到公开仓库。
+2. 转换器将每个通道标为部分覆盖，保留查询接收时点和原文件 SHA-256。账号不一致或回报中缺失账号 ID 时拒绝转换，不按别名、策略名或持仓猜匹配；也不拼接跨上海日期的查询。金额使用可精确表示的十进制（最多六位小数），不任意四舍五入 SDK 浮点尾差；v0.17 对经核验的二进制浮点回编码有窄范围处理，见下文。订单映射 `order_links` 从本地订单 ID 到明确对应的柜台 `order_id`；不能用相同股票或数量代替。
+3. 成交与费用按完整 ID 分开核对；不同分笔共用柜台订单号也不合并成一笔。撤单拒绝不是成交或撤单终态，待报或状态不清不当作成功，回报重复不重复计入；同 ID 内容冲突、证据过时或采集期间存在断线均不能报匹配。不会把 SDK 回报示例的 `commission=0` 当作费用已确认，也不会把柜台可用资金或未冻结仓位直接当作 OMS 现金或 T+1 可卖量。
+
+独立规范化文件可按样例另行提供真正同口径的费用、现金和结算可卖数量，并按通道声明覆盖范围。只有同一上海日期、一个账户、沪深 A 股整股限价单在本版范围内；不验证实际证券主档、交易所撮合或真实手续费。即使 `MATCHED_OFFLINE`，也只能说明这两份本地文件一致，不证明券商会话或自动解除 OMS 风控。真实仿真终端的 SDK、账户权限、报文字段及 Mac/Windows 兼容性尚未验证。官方 `MODE_LIVE` 同时用于仿真和实盘，不能作为仿真身份判据；没有绑定证明时不打开直连入口。[仿真终端指南](https://emt.18.cn/api/quant-help/guide/guide.html) · [SDK 模式](https://emt.18.cn/api/quant-help/python/python_basic.html)。
+
+## v0.17：在东财掘金终端一键采集仿真查询
+
+v0.16 的文件流程不变。新增 [一键查询策略模板](examples/emgm_strategy_readonly.py)：由你在**已登录且只绑定一个 A 股仿真账户**的东财掘金终端运行。策略只请求日内委托与执行回报、指定账户持仓和可用资金，生成 v0.16 转换器直接可读的本地 JSON。不启动或登录终端，不需要在配置中填写密码或 token，也没有下单、撤单接口。
+
+1. 在终端新建一个专用策略，切到 **仿真**，只绑定一个 A 股仿真账户，不要绑定实盘。复制模板到该策略入口，并将 `STOCKLAB_ROOT` 指向本地本仓库、`PRIVATE_CONFIG` 指向下面的配置文件。路径均用绝对路径；请使用终端支持的、项目兼容的 Python，并确保有 IANA 时区数据（Windows 上若缺失，可在该 Python 环境安装 `tzdata`）。
+2. 在仓库之外的私有目录创建配置。用终端策略详情显示的仿真账户 ID 替换占位值（不是券商密码、不是普通炒股 App 账号）；`account_alias` 与 OMS 日志相同，可以先留空映射对象 `order_links: {}`，没有委托映射会显示未覆盖。请保证输出的父目录已存在，文件名未被占用。
+   ```json
+   {
+     "confirmation": "single-emgm-paper-account-read-only",
+     "account_id": "YOUR_PAPER_SDK_ACCOUNT_ID",
+     "account_alias": "cn-paper",
+     "output": "C:/YourPrivateFolder/emgm-capture-001.json",
+     "order_links": {}
+   }
+   ```
+3. 运行策略，看到 `StockLab read-only export saved` 后可在终端停止。每次运行最多尝试一次；若失败，排查仿真绑定，再手动重跑。将生成的文件放在本机私有目录，用下列命令处理（示例使用 Bash；不要把报告或账户文件提交到 GitHub）。
+   ```bash
+   python3 stocklab.py paper-collect emgm-file /private/path/emgm-capture-001.json > /private/path/normalized.json
+   python3 stocklab.py paper-observe emgm /private/path/cn-oms.json /private/path/normalized.json --require-match
+   ```
+
+- **边界：** `MODE_LIVE` 只排除回测，不能证明仿真身份。工具要求你在终端确认单一仿真账户，并在每次查询前后检查相同账户 ID 和已登录状态、逐行核对账户 ID。行情或委托覆盖无法在 SDK 侧证明；委托和执行查询使用官方 Python 无参数版本，必须在专用单账户策略中运行。ID 缺失、账号不符、检测到登录中断、跨上海日期、时钟倒退或查询错误时拒绝生成文件；不会填空或覆盖已有输出。文件含精简后的真实账户 ID 和交易数据，仅本地保存；转换后的文件去掉原始账户号字段但仍含交易标识。
+- **精度与验收：** 原始查询文件保留数值；转化时，对范围内的沪深股票报价仅恢复与分位价**精确二进制 float32 回编码**一致的 SDK 数值，例如 `5.579999923706055 → 5.58`，不按任意容差凑值。SDK 可用资金的十进制文本只作观察，不当作可比现金或 T+1 证据。查询非原子，输出仍预期为 `INCOMPLETE`，不会解除风控锁。本版仅用模拟 SDK 验证，未验证真实终端版本、真实仿真账户权限、委托可见范围或 Windows/Mac 实机。
+- 官方参考：[订单与执行查询](https://emquant.18.cn/help/doc/python/python_trade_api.html) · [账户登录状态回报](https://emt.18.cn/api/quant-help/python/python_trade_event.html) · [仿真终端指南](https://emt.18.cn/api/quant-help/guide/guide.html)。
+
+## v0.18：东财掘金仿真验收与脱敏报告
+
+实际终端跑完上面的只读模板后，先检查原始查询文件，再做账户对账：
+
+```bash
+python3 stocklab.py paper-observe emgm-check /private/path/emgm-capture-001.json \
+  --require-ready
+
+# 可选：核对界面里已经看见的委托或成交，不需要为了检查而新下单。
+python3 stocklab.py paper-observe emgm-check /private/path/emgm-capture-001.json \
+  --witness /private/path/ui-witness.json --require-ready --require-witness
+```
+
+- 输出逐通道区分未采、空结果、不可用和有回报。空列表不证明没有交易。就绪需要四个查询可解析、至少一笔可关联的成交，且样本内委托累计量与分笔一致。即使显示 `READY_FOR_OFFLINE_REVIEW`，也只表示样本可用于进一步对账，不表示券商会话已认证或覆盖完整。
+- 如果想确认某笔**手工委托**是否出现在策略查询里，在采集前，从**同一仿真账户**的终端界面私下记录一个已知样本，按 [合成参照](examples/emgm-ui-witness-synthetic.json) 写本地 JSON。用柜台 `order_id`，不要用客户端编号或按标的、数量猜；已知的完整 `exec_ids` 可选，未知时填空数组。记录 UTC 时间及账户别名，采集要晚于参照（至少跨一秒）。v0.18 新的采集模板记录起始时间；旧文件仍能检查结构，但无起始时间时不判定参照匹配。状态或累计量变化只报告观测不同，不自动判错。看到零成交撤单的订单行，不等于证明全部执行历史无成交。
+- 报告不输出账户号、别名、路径、证券代码、原始时间、交易 ID、价格、金额或源文件哈希，只保留状态、错误分类与行数。行数也可能是敏感信息；需要排查时可以只贴故障状态，不要发原始 JSON 或凭证。
+- 默认退出码 0 表示完成检查；启用相应 `--require-*` 后不满足条件返回 2；输入不可读或结构不合法返回 1。手续费、同口径现金、T+1 可卖量和券商历史覆盖仍需独立证据，不能靠这个检查验证。本版不联网、不启动终端、不改账本。真实终端尚未验收。
+
+离线自测：用 `examples/emgm-sdk-export-synthetic.json` 和 `examples/emgm-ui-witness-synthetic.json` 替换上面两个路径，预期 `READY_FOR_OFFLINE_REVIEW`、`ORDER_AND_REQUESTED_FILLS_SEEN`，且 `complete_reconciliation` 仍是 `false`。

@@ -1,10 +1,12 @@
 """One-shot IBKR Paper observation. Completion markers do not certify coverage."""
 import json
 from collections import defaultdict
+from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import oms
+import paper_revisions
 from paper_observe import CHANNELS, SOURCE, perm_id, read_input, side, symbol
 
 FORMAT = "stocklab-ibkr-observation-v1"
@@ -130,7 +132,12 @@ def normalize(tape):
     def payloads(channel):
         return [r["payload"] for r in rows[channel]]
 
-    xids = {r.get("exec_id") for r in payloads("executions") if isinstance(r.get("exec_id"), str)}
+    executions = payloads("executions")
+    active, revisions, revision_findings = paper_revisions.project([
+        dict(r, price=oms.money(r["price"], True)) for r in executions
+    ])
+    findings.update(code for code, _ in revision_findings)
+    xids = {r["exec_id"] for r in executions}
     scoped_fees = [r for r in payloads("fees") if r.get("exec_id") in xids]
     if len(scoped_fees) != len(rows["fees"]):
         findings.add("FEE_WITHOUT_SCOPED_EXECUTION")
@@ -148,7 +155,7 @@ def normalize(tape):
         return row
 
     audit = [scrub(r) for r in audit]
-    if xids - {r["exec_id"] for r in scoped_fees}:
+    if active.keys() - {r["exec_id"] for r in scoped_fees}:
         findings.add("FEES_MISSING_FOR_OBSERVED_EXECUTION")
 
     # Use status only when exact permId and state agree, and all available quantities agree.
@@ -194,12 +201,12 @@ def normalize(tape):
         "as_of": tape["ended_at"], "coverage": coverage, "order_links": links,
         "open_orders": comparable_orders("open_orders"),
         "completed_orders": comparable_orders("completed_orders"),
-        "executions": payloads("executions"), "fees": scoped_fees, "account_snapshot": None,
+        "executions": executions, "fees": scoped_fees, "account_snapshot": None,
     }
     return {"format": FORMAT, "capture": capture,
             "observation": {"findings": sorted(findings), "gap_seen": gap,
                             "account_snapshot_usable": False,
-                            "channel_end_markers": markers, "audit": audit}}
+                            "execution_revisions": revisions, "channel_end_markers": markers, "audit": audit}}
 
 
 def unpack(bundle):
@@ -216,10 +223,12 @@ def unpack(bundle):
 
 
 def add_parser(commands):
-    root = commands.add_parser("paper-collect", help="观察 IBKR Paper 回调，不操作订单")
+    root = commands.add_parser("paper-collect", help="采集或转换券商模拟盘观察记录，不操作订单")
     sub = root.add_subparsers(dest="collect_cmd", required=True)
     p = sub.add_parser("replay", help="离线重放模拟/已保存的规范化回调")
     p.add_argument("tape", type=Path)
+    emgm = sub.add_parser("emgm-file", help="从本地东财掘金仿真 SDK 查询记录生成观察文件")
+    emgm.add_argument("export", type=Path)
     live = sub.add_parser("ibkr", help="显式启用本机 IBKR Paper 只读观察")
     live.add_argument("--port", type=int, choices=(7497, 4002), required=True)
     live.add_argument("--client-id", type=int, required=True)
@@ -234,6 +243,10 @@ def main(args):
         data, digest = read_input(args.tape)
         report = normalize(data)
         report["input_sha256"] = digest
+    elif args.collect_cmd == "emgm-file":
+        from paper_emgm import normalize_sdk_export
+        data, digest = read_input(args.export, parse_float=Decimal)
+        report = normalize_sdk_export(data, digest)
     else:
         from paper_tws import collect_local
         links = read_input(args.order_links)[0] if args.order_links else {}
