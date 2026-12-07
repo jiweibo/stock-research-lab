@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -8,7 +9,9 @@ from decimal import Decimal
 from pathlib import Path
 
 import portfolio as p
+import portfolio_targets
 import research_data as pit
+from strategies import Signal, Strategy, StrategyRegistry
 
 ROOT = Path(__file__).resolve().parents[1]
 JUL = {
@@ -38,6 +41,26 @@ def fixture():
 
 def old_price(data, ident, day):
     return next(q for q in data['prices'] if q['instrument_id']==ident and q['day']==day)
+
+
+def select_strategy(book, name, **params):
+    del book['sma_lookback']
+    book['strategy'] = dict(name=name, params=params)
+
+
+class HalfWeight(Strategy):
+    history_length = 1
+
+    def __init__(self, params):
+        pit.fields(params, ('status',))
+        self.status = params['status']
+
+    def generate(self, context):
+        return {ident: Signal(Decimal('0.5'), self.status) for ident in context.history}
+
+
+def register_strategies(registry):
+    registry.register('half_weight', HalfWeight)
 
 
 class PortfolioTests(unittest.TestCase):
@@ -172,6 +195,142 @@ class PortfolioTests(unittest.TestCase):
         plan['books']['US']['weights']['us-demo-b']='0.6'
         with self.assertRaisesRegex(ValueError,'权重'):
             p.freeze(data,plan,schedule(JUL))
+
+    def test_explicit_fixed_and_sma_match_legacy_books(self):
+        data, plan = fixture()
+        plan['books']['US']['sma_lookback'] = 2
+        legacy = p.freeze(data, plan, schedule(JUL))
+        select_strategy(plan['books']['CN'], 'fixed_weight')
+        select_strategy(plan['books']['US'], 'sma', lookback=2)
+        current = p.freeze(data, plan, schedule(JUL))
+        self.assertEqual((legacy['schema_version'], current['schema_version']), (1, 2))
+        self.assertEqual(p.replay(legacy)['books'], p.replay(current)['books'])
+
+    def test_dual_sma_and_momentum_have_distinct_signals_and_next_session_orders(self):
+        data, plan = fixture()
+        old_price(data, 'us-demo-a', '2026-07-01')['close'] = '9.4'
+        cfg = plan['books']['US']
+        select_strategy(cfg, 'dual_sma', fast=1, slow=3)
+        for name, params, first_status, order_days in (
+            ('dual_sma', {'fast': 1, 'slow': 3}, 'fast_at_or_below_slow', ('2026-07-02', '2026-07-06')),
+            ('momentum', {'lookback': 2}, 'eligible', ('2026-07-01', '2026-07-02')),
+        ):
+            with self.subTest(strategy=name):
+                cfg['strategy'] = dict(name=name, params=params)
+                book = p.replay(p.freeze(data, plan, schedule(JUL)))['books']['US']
+                targets = [row['targets']['us-demo-a'] for row in book['decisions']]
+                self.assertEqual([row['status'] for row in targets[:3]], ['warming_up'] * 2 + [first_status])
+                self.assertTrue(all('target_qty' not in row for row in targets[:2]))
+                self.assertEqual(targets[2]['weight'], '0.5' if name == 'momentum' else '0')
+                self.assertTrue(all(order['id'] == 'us-demo-a' for order in book['orders']))
+                first = book['orders'][0]
+                self.assertEqual((first['decision_day'], first['execution_day']), order_days)
+
+    def test_pluggable_signal_ignores_future_quote_and_late_revision(self):
+        data, plan = fixture()
+        book = plan['books']['US']
+        select_strategy(book, 'momentum', lookback=2)
+        old_price(data, 'us-demo-a', '2026-07-01')['close'] = '9.4'
+
+        def replay():
+            return p.replay(p.freeze(data, plan, schedule(JUL)))['books']
+
+        original = replay()
+        data['prices'].append(dict(old_price(data, 'us-demo-a', '2026-07-01'),
+                                   close='8', available_at='2026-07-01T22:00:00Z'))
+        self.assertEqual(replay(), original)
+        old_price(data, 'us-demo-a', '2026-07-02')['close'] = '9'
+        changed = replay()
+        self.assertEqual(changed['CN'], original['CN'])
+        self.assertEqual(changed['US']['decisions'][:3], original['US']['decisions'][:3])
+        self.assertEqual(changed['US']['orders'][0], original['US']['orders'][0])
+        self.assertNotEqual(changed['US']['decisions'][3:], original['US']['decisions'][3:])
+
+    def test_momentum_uses_split_adjusted_index_and_raw_quote_for_size(self):
+        data, plan = fixture()
+        select_strategy(plan['books']['CN'], 'momentum', lookback=1)
+        ident = 'cn-demo-a'
+        for quote in data['prices']:
+            if quote['instrument_id'] == ident and quote['day'] >= '2026-07-01':
+                quote['close'] = '5.1'
+        data['actions'] = [dict(instrument_id=ident, source='synthetic', id='split-test',
+                                kind='split', available_at='2026-06-30T12:00:00Z',
+                                effective_day='2026-07-01', numerator=2, denominator=1)]
+        cn = p.replay(p.freeze(data, plan, schedule(JUL)))['books']['CN']
+        order = cn['orders'][0]
+        self.assertEqual((order['decision_day'], order['execution_day'], order['qty']),
+                         ('2026-07-01', '2026-07-02', 900))
+
+    def test_invalid_strategy_configuration_fails_freeze(self):
+        data, plan = fixture()
+        book = plan['books']['CN']
+        select_strategy(book, 'fixed_weight')
+        for spec, error in (
+            (dict(name='missing', params={}), '未知策略'),
+            (dict(name='fixed_weight', params=[]), 'params'),
+            (dict(name='fixed_weight', params={'extra': 1}), 'params'),
+            (dict(name='dual_sma', params={'fast': 3, 'slow': 3}), 'fast < slow'),
+            (dict(name='momentum', params={'lookback': True}), 'lookback'),
+        ):
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, error):
+                book['strategy'] = spec
+                p.freeze(data, plan, schedule(JUL))
+        book['strategy'] = dict(name='fixed_weight', params={})
+        book['sma_lookback'] = 0
+        with self.assertRaises(ValueError):
+            p.freeze(data, plan, schedule(JUL))
+
+    def test_invalid_plugin_signals_rejected_before_target_sizing(self):
+        ident = 'cn-demo-a'
+        args = (Decimal(10000), {ident: 100}, {ident: Decimal(10)}, {ident: 'quote'}, 100)
+        for signals in (
+            {},
+            {ident: Signal(Decimal(1), 'eligible'), 'us-demo-a': Signal(Decimal(1), 'eligible')},
+            {ident: Signal(Decimal('NaN'), 'eligible')},
+            {ident: Signal(Decimal('1.01'), 'eligible')},
+            {ident: Signal(Decimal('-0.01'), 'eligible')},
+        ):
+            with self.subTest(signals=signals), self.assertRaises(ValueError):
+                portfolio_targets.build_targets({ident: '0.5'}, signals, *args)
+        targets = portfolio_targets.build_targets({ident: '0.5'}, {ident: Signal(None, 'skip')}, *args)
+        self.assertEqual(targets[ident], dict(status='skip', quote_id='quote'))
+
+    def test_custom_plugin_requires_explicit_registration_and_replays_via_cli(self):
+        data, plan = fixture()
+        select_strategy(plan['books']['CN'], 'half_weight', status='half')
+        registry = StrategyRegistry()
+        register_strategies(registry)
+        with self.assertRaisesRegex(ValueError, '已注册'):
+            register_strategies(registry)
+        snap = p.freeze(data, plan, schedule(JUL), registry=registry)
+        with tempfile.TemporaryDirectory() as folder:
+            snapshot = Path(folder) / 'snapshot.json'
+            run = Path(folder) / 'run.json'
+            snapshot.write_text(json.dumps(snap))
+            env = dict(os.environ, PYTHONPATH=str(ROOT/'tests'))
+
+            def cli(action, export_flag, *args):
+                return subprocess.run(
+                    [sys.executable, '-S', str(ROOT/'stocklab.py'), 'portfolio', action,
+                     '--snapshot', str(snapshot), export_flag, str(run), *args],
+                    capture_output=True, text=True, env=env,
+                )
+
+            result = cli('replay', '--output')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('未知策略', result.stderr)
+            self.assertFalse(run.exists())
+            plugin_args = ('--strategy-module', 'test_portfolio')
+            result = cli('replay', '--output', *plugin_args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            result = cli('verify-run', '--run', *plugin_args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(run.read_text())
+            self.assertEqual(report, p.replay(snap, registry=registry))
+            self.assertEqual(len(report['engine']['strategy_source_sha256']['half_weight']), 64)
+            target = report['books']['CN']['decisions'][0]['targets']['cn-demo-a']
+            self.assertEqual((target['status'], Decimal(target['weight']), target['target_qty']),
+                             ('half', Decimal('0.25'), 200))
 
     def test_cli_offline_replay_verification_and_tamper_detection(self):
         data, plan = fixture()

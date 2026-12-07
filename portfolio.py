@@ -1,24 +1,42 @@
 """Deterministic, offline multi-asset rebalancing from PIT quotes."""
 import hashlib
+import inspect
 import json
 from bisect import bisect_right
-from collections import defaultdict
+from copy import deepcopy
 from datetime import datetime, timedelta
 from decimal import Context, Decimal, localcontext
+from importlib import import_module
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 
 import backtest as bt
+import portfolio_risk
+import portfolio_targets
 import research_data as pit
+import strategies
 
 SCHEMA = 1
+STRATEGY_SCHEMA = 2
 MODE = 'pit-portfolio-close-v1'
 D = Decimal
 ZERO = D(0)
 BPS = D(10000)
 
 
-def normalize(raw):
+def strategy_spec(book):
+    if 'strategy' in book:
+        return book['strategy']
+    if book['sma_lookback']:
+        return dict(name='sma', params=dict(lookback=book['sma_lookback']))
+    return dict(name='fixed_weight', params={})
+
+
+def snapshot_schema(spec):
+    return STRATEGY_SCHEMA if any('strategy' in book for book in spec['books'].values()) else SCHEMA
+
+
+def normalize(raw, *, registry=strategies.BUILTINS):
     pit.fields(raw, ('start', 'end', 'price_source', 'listing_source', 'action_source', 'books'))
     start, end = pit.day(raw['start']), pit.day(raw['end'])
     if start >= end:
@@ -29,21 +47,22 @@ def normalize(raw):
     for k in ('price_source', 'listing_source', 'action_source'):
         spec[k] = pit.token(raw[k])
     for market, book in sorted(raw['books'].items()):
-        pit.fields(book, ('capital', 'weights', 'rebalance_every', 'sma_lookback',
+        strategy_field = 'strategy' if isinstance(book, dict) and 'strategy' in book else 'sma_lookback'
+        pit.fields(book, ('capital', 'weights', 'rebalance_every', strategy_field,
                           'fee_bps', 'sell_fee_bps', 'min_fee', 'slippage_bps',
                           'blocks', 'settlement_days'))
         for k in ('capital', 'fee_bps', 'sell_fee_bps', 'min_fee', 'slippage_bps'):
             if not isinstance(book[k], str):
                 raise ValueError(f'{k} 须为十进制字符串')
         c = bt.config(SimpleNamespace(**{**book, 'lookback': 2, 'lot': None}), market)
-        if (type(book['rebalance_every']) is not int or not 1 <= book['rebalance_every'] <= 250 or
-                type(book['sma_lookback']) is not int or not (book["sma_lookback"] == 0 or 2 <= book["sma_lookback"] <= 250)):
-            raise ValueError('调仓周期须为 1–250，均线窗口须为 0（禁用）或 2–250')
-        if not isinstance(book['weights'], dict) or not 1 <= len(book['weights']) <= 100:
-            raise ValueError('每市场须有 1–100 只标的')
-        weights = {pit.token(k): pit.number(v) for k, v in sorted(book['weights'].items())}
-        if sum(map(D, weights.values()), ZERO) > 1:
-            raise ValueError('单市场目标权重之和不能超过 1')
+        if type(book['rebalance_every']) is not int or not 1 <= book['rebalance_every'] <= 250:
+            raise ValueError('调仓周期须为 1–250 的整数')
+        if strategy_field == 'sma_lookback':
+            lookback = book['sma_lookback']
+            if type(lookback) is not int or not (lookback == 0 or 2 <= lookback <= 250):
+                raise ValueError('均线窗口须为 0（禁用）或 2–250')
+        registry.create(strategy_spec(book))
+        weights = portfolio_targets.normalize_weights(book['weights'])
         blocks = []
         if not isinstance(book['blocks'], list):
             raise ValueError('blocks 须为列表')
@@ -66,6 +85,8 @@ def normalize(raw):
                                     capital=str(c.capital), fee_bps=str(c.fee), sell_fee_bps=str(c.sell_fee),
                                     min_fee=str(c.min_fee), slippage_bps=str(c.slip),
                                     blocks=[dict(id=i, day=d, side=s) for i,d,s in sorted(blocks)])
+        if strategy_field == 'strategy':
+            spec['books'][market]['strategy'] = deepcopy(book['strategy'])
     return spec
 
 
@@ -99,8 +120,8 @@ def validate_clocks(dataset, spec, clocks):
             raise ValueError('组合标的不存在或不属于该分账')
 
 
-def freeze(raw, plan, schedule=pit.sessions):
-    data, spec = pit.validate(raw), normalize(plan)
+def freeze(raw, plan, schedule=pit.sessions, *, registry=strategies.BUILTINS):
+    data, spec = pit.validate(raw), normalize(plan, registry=registry)
     instruments = {x['id']: x for x in data['instruments']}
     wanted = {i for cfg in spec['books'].values() for i in cfg['weights']}
     if not wanted <= instruments.keys():
@@ -115,18 +136,19 @@ def freeze(raw, plan, schedule=pit.sessions):
             raise ValueError('同币种组合本版只支持交易时钟一致的标的')
         clocks[market] = dict(sessions=ticks, calendar=' | '.join(sorted({label for _,label in candidates})))
     validate_clocks(data, spec, clocks)
-    body = dict(schema_version=SCHEMA, dataset=data, spec=spec, clocks=clocks)
+    body = dict(schema_version=snapshot_schema(spec), dataset=data, spec=spec, clocks=clocks)
     return dict(body, snapshot_sha256=pit.fingerprint(body))
 
 
-def open_snapshot(path):
+def open_snapshot(path, *, registry=strategies.BUILTINS):
     snap = pit.read(path)
     pit.fields(snap, ('schema_version', 'dataset', 'spec', 'clocks', 'snapshot_sha256'))
-    if type(snap['schema_version']) is not int or snap['schema_version'] != SCHEMA or (
+    version = snap['schema_version']
+    if type(version) is not int or version not in (SCHEMA, STRATEGY_SCHEMA) or (
             pit.fingerprint({k:v for k,v in snap.items() if k != 'snapshot_sha256'}) != snap['snapshot_sha256']):
         raise ValueError('组合快照版本或 SHA-256 不匹配')
-    spec, dataset = normalize(snap['spec']), pit.validate(snap['dataset'])
-    if spec != snap['spec'] or dataset != snap['dataset']:
+    spec, dataset = normalize(snap['spec'], registry=registry), pit.validate(snap['dataset'])
+    if spec != snap['spec'] or dataset != snap['dataset'] or version != snapshot_schema(spec):
         raise ValueError('组合快照不是规范形式')
     validate_clocks(dataset, spec, snap['clocks'])
     return snap
@@ -144,8 +166,9 @@ def load_book(snap, market, cfg):
     return calendar, feeds
 
 
-def simulate(snap, market, cfg):
+def simulate(snap, market, cfg, *, registry=strategies.BUILTINS):
     calendar, feeds = load_book(snap, market, cfg)
+    strategy = registry.create(strategy_spec(cfg))
     days = [tick['day'] for tick in calendar]
     c = bt.config(SimpleNamespace(**{**cfg,'lookback':2,'lot':None}), market)
     slip = c.slip / BPS
@@ -197,19 +220,10 @@ def simulate(snap, market, cfg):
             ident, order_id, side, requested = [order[k] for k in ('id','order_id','side','qty')]
             sell = side == 'sell'
             price = prices[ident] * (1-slip if sell else 1+slip)
-            reason, qty = None, 0
-            if ident in split_ids:
-                reason = 'split_invalidated_intent'
-            elif (ident,day,side) in blocks:
-                reason = 'configured_execution_block'
-            elif sell:
-                qty = min(requested, holdings[ident])
-                if qty * price < bt.charge(qty * price, True, c):
-                    reason, qty = 'fee_exceeds_sale_proceeds', 0
-            else:
-                qty = min(requested, bt.affordable(cash, price, c))
-                if qty < requested:
-                    reason = 'settled_cash_limit'
+            qty, reason = portfolio_risk.fill_quantity(
+                order, holdings[ident], cash, price, c,
+                split=ident in split_ids, blocked=(ident, day, side) in blocks,
+            )
             if qty:
                 gross = qty * price
                 fee = bt.charge(gross, sell, c)
@@ -240,20 +254,18 @@ def simulate(snap, market, cfg):
                           dividend_receivables=receivable, shares=dict(holdings), quote_ids=quote_ids))
         if idx % cfg['rebalance_every']:
             continue
-        targets = {}
+        end = idx + 1
+        start = max(0, end - strategy.history_length)
+        history = MappingProxyType({ident: tuple(feed[2][start:end]) for ident, feed in feeds.items()})
+        context = strategies.DecisionContext(market, day, tick['decision_at'], history)
+        targets = portfolio_targets.build_targets(
+            cfg['weights'], strategy.generate(context), nav, holdings, prices, quote_ids, c.lot,
+        )
         decisions.append(dict(day=day, decision_at=tick['decision_at'], sizing_nav=nav, targets=targets))
-        for ident, current in holdings.items():
-            history = feeds[ident][2]
-            lookback = cfg['sma_lookback']
-            if lookback and idx+1 < lookback:
-                targets[ident] = dict(status='warming_up', quote_id=quote_ids[ident])
+        for ident, row in targets.items():
+            if 'target_qty' not in row:
                 continue
-            eligible = not lookback or history[idx]*lookback > sum(history[idx+1-lookback:idx+1], ZERO)
-            weight = D(cfg['weights'][ident]) if eligible else ZERO
-            target_capital = nav * weight
-            target = int(target_capital // (prices[ident] * c.lot)) * c.lot
-            targets[ident] = dict(status='eligible' if eligible else 'below_or_at_sma', weight=weight,
-                                  target_qty=target, held_qty=current, quote_id=quote_ids[ident])
+            target, current, weight = row['target_qty'], row['held_qty'], row['weight']
             delta = target-current
             if not delta:
                 continue
@@ -285,14 +297,25 @@ def simulate(snap, market, cfg):
                              fill_count=sum(e['kind']=='fill' for e in ledger)))
 
 
-def replay(snap):
+def replay(snap, *, registry=strategies.BUILTINS):
     root = Path(__file__).resolve().parent
-    names = ('portfolio.py', 'research_data.py', 'backtest.py')
+    names = ('portfolio.py', 'research_data.py', 'backtest.py', 'strategies.py',
+             'portfolio_targets.py', 'portfolio_risk.py')
+    strategy_sources = {}
+    for cfg in snap['spec']['books'].values():
+        spec = strategy_spec(cfg)
+        implementation = registry.implementation(spec)
+        source = inspect.getsourcefile(implementation)
+        if source is None or not Path(source).is_file():
+            raise ValueError(f"策略 {spec['name']} 需要可追溯的 Python 源文件")
+        strategy_sources[spec['name']] = hashlib.sha256(Path(source).read_bytes()).hexdigest()
     engine = dict(mode=MODE, version=(root/'VERSION').read_text().strip(),
-                  source_sha256={name:hashlib.sha256((root/name).read_bytes()).hexdigest() for name in names})
+                  source_sha256={name:hashlib.sha256((root/name).read_bytes()).hexdigest() for name in names},
+                  strategy_source_sha256=strategy_sources)
     with localcontext(Context(prec=38)):
-        books = {m:simulate(snap, m, cfg) for m,cfg in sorted(snap['spec']['books'].items())}
-    body = json.loads(pit.canonical(dict(schema_version=SCHEMA, snapshot_sha256=snap['snapshot_sha256'],
+        books = {m:simulate(snap, m, cfg, registry=registry)
+                 for m,cfg in sorted(snap['spec']['books'].items())}
+    body = json.loads(pit.canonical(dict(schema_version=snap['schema_version'], snapshot_sha256=snap['snapshot_sha256'],
                                         engine=engine, spec=snap['spec'], books=books)))
     return dict(body, run_sha256=pit.fingerprint(body))
 
@@ -305,16 +328,28 @@ def add_parser(commands):
         sub = actions.add_parser(name)
         for flag in paths:
             sub.add_argument('--'+flag,type=Path,required=True)
+        sub.add_argument('--strategy-module', action='append', default=[],
+                         help='显式加载受信任的本地 Python 策略模块，可重复指定')
 
 
 def main(args):
+    registry = strategies.StrategyRegistry()
+    for name in args.strategy_module:
+        try:
+            module = import_module(name)
+        except ImportError as exc:
+            raise ValueError(f'无法加载策略模块 {name}：{exc}') from exc
+        register = getattr(module, 'register_strategies', None)
+        if not callable(register):
+            raise ValueError(f'策略模块 {name} 须提供 register_strategies(registry)')
+        register(registry)
     if args.portfolio_action == 'freeze':
-        snap = freeze(pit.read(args.input),pit.read(args.plan))
+        snap = freeze(pit.read(args.input), pit.read(args.plan), registry=registry)
         bt.atomic_export(args.output,snap)
         print(f"组合快照 SHA-256 {snap['snapshot_sha256']}")
         return
-    snap = open_snapshot(args.snapshot)
-    result = replay(snap)
+    snap = open_snapshot(args.snapshot, registry=registry)
+    result = replay(snap, registry=registry)
     if args.portfolio_action == 'replay':
         bt.atomic_export(args.output,result)
         for name, book in result['books'].items():
