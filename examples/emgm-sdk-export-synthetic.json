@@ -5,6 +5,7 @@
   "account_alias": "SYNTH-CN",
   "currency": "CNY",
   "link_gap": false,
+  "capture_started_at": "2026-09-30T01:30:07Z",
   "order_links": {"b": "counter-001"},
   "queries": {
     "orders": {

@@ -1,4 +1,4 @@
-# Stock Research Lab · 0.17.0
+# Stock Research Lab · 0.18.0
 
 独立的本地股票研究项目。不依赖 Raycast，默认不访问券商和交易账户，不生成或提交真实订单。可以用命令行管理自选、查看日线快照和 A 股/美股披露，手动同步两市日线并检查数据质量。核心 CLI 支持 Python 3.10+，建议用 Python 3.11 或 3.12 安装在线/日历依赖。主动取数命令会联网；可选 Paper 采集只连接本机 TWS 或 IB Gateway。冻结交易日历需要本地日历包；基于已冻结快照的回放和验证只需标准库。
 
@@ -410,3 +410,23 @@ v0.16 的文件流程不变。新增 [一键查询策略模板](examples/emgm_st
 - **边界：** `MODE_LIVE` 只排除回测，不能证明仿真身份。工具要求你在终端确认单一仿真账户，并在每次查询前后检查相同账户 ID 和已登录状态、逐行核对账户 ID。行情或委托覆盖无法在 SDK 侧证明；委托和执行查询使用官方 Python 无参数版本，必须在专用单账户策略中运行。ID 缺失、账号不符、检测到登录中断、跨上海日期、时钟倒退或查询错误时拒绝生成文件；不会填空或覆盖已有输出。文件含精简后的真实账户 ID 和交易数据，仅本地保存；转换后的文件去掉原始账户号字段但仍含交易标识。
 - **精度与验收：** 原始查询文件保留数值；转化时，对范围内的沪深股票报价仅恢复与分位价**精确二进制 float32 回编码**一致的 SDK 数值，例如 `5.579999923706055 → 5.58`，不按任意容差凑值。SDK 可用资金的十进制文本只作观察，不当作可比现金或 T+1 证据。查询非原子，输出仍预期为 `INCOMPLETE`，不会解除风控锁。本版仅用模拟 SDK 验证，未验证真实终端版本、真实仿真账户权限、委托可见范围或 Windows/Mac 实机。
 - 官方参考：[订单与执行查询](https://emquant.18.cn/help/doc/python/python_trade_api.html) · [账户登录状态回报](https://emt.18.cn/api/quant-help/python/python_trade_event.html) · [仿真终端指南](https://emt.18.cn/api/quant-help/guide/guide.html)。
+
+## v0.18：东财掘金仿真验收与脱敏报告
+
+实际终端跑完上面的只读模板后，先检查原始查询文件，再做账户对账：
+
+```bash
+python3 stocklab.py paper-observe emgm-check /private/path/emgm-capture-001.json \
+  --require-ready
+
+# 可选：核对界面里已经看见的委托或成交，不需要为了检查而新下单。
+python3 stocklab.py paper-observe emgm-check /private/path/emgm-capture-001.json \
+  --witness /private/path/ui-witness.json --require-ready --require-witness
+```
+
+- 输出逐通道区分未采、空结果、不可用和有回报。空列表不证明没有交易。就绪需要四个查询可解析、至少一笔可关联的成交，且样本内委托累计量与分笔一致。即使显示 `READY_FOR_OFFLINE_REVIEW`，也只表示样本可用于进一步对账，不表示券商会话已认证或覆盖完整。
+- 如果想确认某笔**手工委托**是否出现在策略查询里，在采集前，从**同一仿真账户**的终端界面私下记录一个已知样本，按 [合成参照](examples/emgm-ui-witness-synthetic.json) 写本地 JSON。用柜台 `order_id`，不要用客户端编号或按标的、数量猜；已知的完整 `exec_ids` 可选，未知时填空数组。记录 UTC 时间及账户别名，采集要晚于参照（至少跨一秒）。v0.18 新的采集模板记录起始时间；旧文件仍能检查结构，但无起始时间时不判定参照匹配。状态或累计量变化只报告观测不同，不自动判错。看到零成交撤单的订单行，不等于证明全部执行历史无成交。
+- 报告不输出账户号、别名、路径、证券代码、原始时间、交易 ID、价格、金额或源文件哈希，只保留状态、错误分类与行数。行数也可能是敏感信息；需要排查时可以只贴故障状态，不要发原始 JSON 或凭证。
+- 默认退出码 0 表示完成检查；启用相应 `--require-*` 后不满足条件返回 2；输入不可读或结构不合法返回 1。手续费、同口径现金、T+1 可卖量和券商历史覆盖仍需独立证据，不能靠这个检查验证。本版不联网、不启动终端、不改账本。真实终端尚未验收。
+
+离线自测：用 `examples/emgm-sdk-export-synthetic.json` 和 `examples/emgm-ui-witness-synthetic.json` 替换上面两个路径，预期 `READY_FOR_OFFLINE_REVIEW`、`ORDER_AND_REQUESTED_FILLS_SEEN`，且 `complete_reconciliation` 仍是 `false`。
