@@ -1,6 +1,7 @@
 """Offline East Money GoldMiner paper observations (not a broker session)."""
 from decimal import Decimal
 import re
+import struct
 from zoneinfo import ZoneInfo
 
 import oms
@@ -227,7 +228,10 @@ def compare(journal, capture):
     cash = capture["cash"]
     if cash is not None:
         oms.fields(cash, ("basis", "currency", "amount"))
-        amount = oms.money(cash["amount"])
+        if cash["basis"] == "sdk_available":
+            sdk_cash_text(cash["amount"])
+        else:
+            amount = oms.money(cash["amount"])
         oms.need(cash["currency"] == "CNY", "EMGM cash currency must be CNY")
     if cash is None or cash["basis"] != book["cash_basis"]:
         add("CASH_BASIS_UNPROVEN", uncertain=True)
@@ -245,10 +249,36 @@ def compare(journal, capture):
     }
 
 
+def sdk_cash_text(value):
+    """Keep SDK available cash as diagnostic text, never as OMS settled cash."""
+    oms.need(type(value) in (str, Decimal, int), "expected SDK cash decimal")
+    if isinstance(value, Decimal):
+        oms.need(value.is_finite() and -30 <= value.as_tuple().exponent <= 11,
+                 "unsupported SDK cash precision")
+        value = format(value, "f")
+    text = str(value)
+    oms.need(re.fullmatch(r"-?(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,30})?", text),
+             "invalid SDK available cash")
+    return text
+
+
+def sdk_price_decimal(value):
+    """Undo only exact float32 encoding of a unique cent-grid stock price."""
+    if type(value) is not Decimal or not value.is_finite() or not 0 < value < 100_000:
+        return value
+    nearest = value.quantize(Decimal("0.01"))
+    rounded32, = struct.unpack("!f", struct.pack("!f", float(nearest)))
+    # Below 100,000 the float32 spacing is smaller than a cent. Accept its
+    # exact Python/SDK decimal serialization, not an arbitrary tolerance.
+    if nearest > 0 and nearest != value and Decimal(str(rounded32)) == value:
+        return nearest
+    return value
+
+
 def normalize_sdk_export(raw, digest):
     """Project manually saved, account-scoped SDK results; no SDK import or broker calls."""
     oms.fields(raw, ("schema", "environment", "account_id", "account_alias", "currency",
-                     "order_links", "link_gap", "queries"))
+                     "order_links", "link_gap", "queries"), ("capture_started_at",))
     oms.need(type(raw["schema"]) is int and raw["schema"] == 1, "unsupported SDK export schema")
     oms.need(raw["environment"] in ("synthetic", "paper"), "only synthetic or paper input")
     oms.need(raw["currency"] == "CNY", "SDK export must declare a CNY account")
@@ -262,7 +292,7 @@ def normalize_sdk_export(raw, digest):
     coverage = {c: {"state": "unavailable", "since": None, "through": None} for c in CHANNELS}
     times = []
 
-    def decimal_text(value, *, price=False):
+    def decimal_text(value):
         oms.need(type(value) in (int, Decimal, str), "expected losslessly decoded SDK numeric value")
         if isinstance(value, Decimal):
             oms.need(value.is_finite() and -6 <= value.as_tuple().exponent <= 11,
@@ -270,8 +300,7 @@ def normalize_sdk_export(raw, digest):
             text = format(value, "f")
         else:
             text = str(value)
-        # Binary float display artifacts need a separately verified precision policy.
-        oms.money(text, positive=price)
+        oms.money(text)
         return text
 
     def select(row, names):
@@ -292,11 +321,13 @@ def normalize_sdk_export(raw, digest):
             if name == "orders":
                 item = select(row, ("order_id", "symbol", "side", "order_type", "status",
                                     "volume", "filled_volume", "price"))
-                item["price"] = decimal_text(item["price"])
+                cn_symbol(item["symbol"])
+                item["price"] = decimal_text(sdk_price_decimal(item["price"]))
                 result[name].append(item)
             elif name == "executions":
                 item = select(row, ("order_id", "exec_id", "symbol", "side", "exec_type", "volume", "price"))
-                item["price"] = decimal_text(item["price"])
+                cn_symbol(item["symbol"])
+                item["price"] = decimal_text(sdk_price_decimal(item["price"]))
                 result[name].append(item)
             elif name == "positions":
                 if result[name] is None:
@@ -306,13 +337,17 @@ def normalize_sdk_export(raw, digest):
             else:
                 item = select(row, ("available",))
                 result[name] = {"basis": "sdk_available", "currency": "CNY",
-                                "amount": decimal_text(item["available"])}
+                                "amount": sdk_cash_text(item["available"])}
         if name == "positions" and not data:
             result[name] = []
 
     zone = ZoneInfo("Asia/Shanghai")
     dates = {at.astimezone(zone).date() for at in times}
     oms.need(len(dates) == 1, "SDK observations span more than one Shanghai date")
+    if "capture_started_at" in raw:
+        started = oms.moment(raw["capture_started_at"])
+        oms.need(started <= min(times) and started.astimezone(zone).date() in dates,
+                 "capture start precedes an incompatible observation window")
     return {
         "schema": 1, "source": SOURCE, "environment": raw["environment"], "account_alias": alias,
         "market": "CN", "session": dates.pop().isoformat(), "as_of": max(times).strftime("%Y-%m-%dT%H:%M:%SZ"),

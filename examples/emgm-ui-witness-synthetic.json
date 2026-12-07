@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "source": "terminal-ui",
+  "account_alias": "SYNTH-CN",
+  "observed_at": "2026-09-30T01:30:06Z",
+  "order_id": "counter-001",
+  "symbol": "SHSE.600001",
+  "status": "FILLED",
+  "filled_volume": 100,
+  "exec_ids": ["cb.1"]
+}
