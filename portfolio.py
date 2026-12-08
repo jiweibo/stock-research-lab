@@ -141,8 +141,9 @@ def open_snapshot(path, *, registry=strategies.BUILTINS):
     return snap
 
 
-def load_book(snap, market, cfg):
-    calendar = snap['clocks'][market]['sessions']
+def load_book(snap, market, cfg, *, calendar=None):
+    if calendar is None:
+        calendar = snap['clocks'][market]['sessions']
     spec = snap['spec']
     inputs = pit.run_inputs_many(
         snap['dataset'], cfg['weights'], calendar, price_source=spec['price_source'],
@@ -151,13 +152,22 @@ def load_book(snap, market, cfg):
     return calendar, {ident: feed[1:] for ident, feed in inputs.items()}
 
 
-def simulate(snap, market, cfg, *, registry=strategies.BUILTINS):
-    calendar, feeds = load_book(snap, market, cfg)
+def simulate(snap, market, cfg, *, registry=strategies.BUILTINS, inputs=None, start=0, stop=None):
+    """Run an independent cash book, allowing earlier sessions as signal history."""
+    calendar, feeds = load_book(snap, market, cfg) if inputs is None else inputs
+    bounded = stop is not None
+    stop = len(calendar) if stop is None else stop
+    if not 0 <= start < stop <= len(calendar):
+        raise ValueError('组合回放交易日范围无效')
     strategy = registry.create(strategy_spec(cfg))
-    days = [tick['day'] for tick in calendar]
     c = bt.config(SimpleNamespace(**{**cfg,'lookback':2,'lot':None}), market)
     slip = c.slip / BPS
-    settlement_days = cfg['settlement_days'] if cfg['settlement_days'] is not None else days
+    settlement_days = cfg['settlement_days']
+    if settlement_days is None:
+        settlement_days = [tick['day'] for tick in calendar[start:stop]]
+    elif bounded:
+        last_day = calendar[stop - 1]['day']
+        settlement_days = settlement_days[:bisect_right(settlement_days, last_day)]
     blocks = {(row['id'],row['day'],row['side']) for row in cfg['blocks']}
     holdings = dict.fromkeys(sorted(feeds), 0)
     cash, peak = c.capital, c.capital
@@ -167,7 +177,8 @@ def simulate(snap, market, cfg, *, registry=strategies.BUILTINS):
     def event(kind, day, **fields):
         ledger.append(dict(kind=kind, day=day, **fields))
 
-    for idx, tick in enumerate(calendar):
+    for idx in range(start, stop):
+        tick = calendar[idx]
         day = tick['day']
         prices = {i: feed[1][idx] for i,feed in feeds.items()}
         quote_ids = {i:pit.fingerprint(dict(instrument_id=i, source=snap['spec']['price_source'],
@@ -237,11 +248,13 @@ def simulate(snap, market, cfg, *, registry=strategies.BUILTINS):
         max_dd = max(max_dd, (peak-nav)/peak)
         marks.append(dict(**tick, nav=nav, settled_cash=cash, unsettled_sale_proceeds=unsettled,
                           dividend_receivables=receivable, shares=dict(holdings), quote_ids=quote_ids))
-        if idx % cfg['rebalance_every']:
+        if (idx - start) % cfg['rebalance_every']:
             continue
-        end = idx + 1
-        start = max(0, end - strategy.history_length)
-        history = MappingProxyType({ident: tuple(feed[2][start:end]) for ident, feed in feeds.items()})
+        history_end = idx + 1
+        history_start = max(0, history_end - strategy.history_length)
+        history = MappingProxyType({
+            ident: tuple(feed[2][history_start:history_end]) for ident, feed in feeds.items()
+        })
         context = strategies.DecisionContext(market, day, tick['decision_at'], history)
         targets = portfolio_targets.build_targets(
             cfg['weights'], strategy.generate(context), nav, holdings, prices, quote_ids, c.lot,
@@ -262,7 +275,7 @@ def simulate(snap, market, cfg, *, registry=strategies.BUILTINS):
             order = dict(order_id=f'{market}:{day}:{ident}', side='buy' if delta>0 else 'sell',
                          id=ident, qty=qty, target_qty=target, target_weight=weight,
                          decision_day=day, decision_at=tick['decision_at'], decision_quote_id=quote_ids[ident],
-                         execution_day=days[idx+1] if idx+1<len(days) else None)
+                         execution_day=calendar[idx + 1]['day'] if idx + 1 < stop else None)
             orders.append(order)
             if order['execution_day'] is not None:
                 pending[ident] = order
@@ -271,7 +284,7 @@ def simulate(snap, market, cfg, *, registry=strategies.BUILTINS):
                       qty=qty, reason='outside_replay_window', disposition='not_simulated')
     return dict(currency=pit.MONEY[market], calendar=snap['clocks'][market]['calendar'],
                 lot=c.lot, marks=marks, decisions=decisions, orders=orders, ledger=ledger,
-                selected_inputs={i:feed[0] for i,feed in feeds.items()},
+                selected_inputs={i:feed[0][start:stop] for i,feed in feeds.items()},
                 outstanding_sale_settlements=[dict(day=d,order_id=o,amount=a) for d,o,a in dues],
                 outstanding_dividends=[dict(pay_day=d,id=i,action_id=o,amount=a) for d,i,o,a in dividends],
                 settlement_policy=('sale_cash_immediate' if market == 'CN' else
@@ -282,21 +295,27 @@ def simulate(snap, market, cfg, *, registry=strategies.BUILTINS):
                              fill_count=sum(e['kind']=='fill' for e in ledger)))
 
 
-def replay(snap, *, registry=strategies.BUILTINS):
+def engine_metadata(specs, *, registry=strategies.BUILTINS):
     root = Path(__file__).resolve().parent
     names = ('portfolio.py', 'research_data.py', 'backtest.py', 'strategies.py',
              'portfolio_targets.py', 'portfolio_risk.py')
     strategy_sources = {}
-    for cfg in snap['spec']['books'].values():
-        spec = strategy_spec(cfg)
+    for spec in specs:
+        if spec['name'] in strategy_sources:
+            continue
         implementation = registry.implementation(spec)
         source = inspect.getsourcefile(implementation)
         if source is None or not Path(source).is_file():
             raise ValueError(f"策略 {spec['name']} 需要可追溯的 Python 源文件")
         strategy_sources[spec['name']] = hashlib.sha256(Path(source).read_bytes()).hexdigest()
-    engine = dict(mode=MODE, version=(root/'VERSION').read_text().strip(),
-                  source_sha256={name:hashlib.sha256((root/name).read_bytes()).hexdigest() for name in names},
-                  strategy_source_sha256=strategy_sources)
+    return dict(mode=MODE, version=(root/'VERSION').read_text().strip(),
+                source_sha256={name:hashlib.sha256((root/name).read_bytes()).hexdigest() for name in names},
+                strategy_source_sha256=strategy_sources)
+
+
+def replay(snap, *, registry=strategies.BUILTINS):
+    engine = engine_metadata((strategy_spec(cfg) for cfg in snap['spec']['books'].values()),
+                             registry=registry)
     with localcontext(Context(prec=38)):
         books = {m:simulate(snap, m, cfg, registry=registry)
                  for m,cfg in sorted(snap['spec']['books'].items())}
@@ -315,11 +334,13 @@ def add_parser(commands):
             sub.add_argument('--'+flag,type=Path,required=True)
         sub.add_argument('--strategy-module', action='append', default=[],
                          help='显式加载受信任的本地 Python 策略模块，可重复指定')
+        sub.set_defaults(portfolio_handler=main)
+    return actions
 
 
-def main(args):
+def load_registry(modules):
     registry = strategies.StrategyRegistry()
-    for name in args.strategy_module:
+    for name in modules:
         try:
             module = import_module(name)
         except ImportError as exc:
@@ -328,6 +349,11 @@ def main(args):
         if not callable(register):
             raise ValueError(f'策略模块 {name} 须提供 register_strategies(registry)')
         register(registry)
+    return registry
+
+
+def main(args):
+    registry = load_registry(args.strategy_module)
     if args.portfolio_action == 'freeze':
         snap = freeze(pit.read(args.input), pit.read(args.plan), registry=registry)
         bt.atomic_export(args.output,snap)

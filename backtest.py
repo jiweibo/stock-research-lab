@@ -230,7 +230,7 @@ def run_model(days, closes, c, split_day, blocks, actions=None, signal_closes=No
     return result
 
 
-def atomic_export(output, report):
+def atomic_write(output, write):
     output = output.expanduser()
     output.parent.mkdir(parents=True, exist_ok=True)
     tmp = None
@@ -238,8 +238,7 @@ def atomic_export(output, report):
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=output.parent,
                                          prefix='.stocklab-backtest-', delete=False) as f:
             tmp = f.name
-            json.dump(report, f, ensure_ascii=False, indent=2, default=str, allow_nan=False)
-            f.write('\n')
+            write(f)
             f.flush()
             os.fsync(f.fileno())
         try:
@@ -249,6 +248,14 @@ def atomic_export(output, report):
     finally:
         if tmp:
             os.unlink(tmp)
+
+
+def atomic_export(output, report):
+    def write(file):
+        json.dump(report, file, ensure_ascii=False, indent=2, default=str, allow_nan=False)
+        file.write('\n')
+
+    atomic_write(output, write)
 
 
 def print_report(report):

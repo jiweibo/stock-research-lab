@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "markets": ["CN"],
+  "candidates": [
+    {"id": "sma", "name": "sma", "params": {}, "grid": {"lookback": [2, 3]}},
+    {"id": "dual-sma", "name": "dual_sma", "params": {"fast": 1}, "grid": {"slow": [2, 3]}},
+    {"id": "momentum", "name": "momentum", "params": {"lookback": 2}}
+  ],
+  "validation": {
+    "train_sessions": 2,
+    "test_sessions": 2,
+    "holdout_start": "2026-07-07",
+    "objective": "total_return"
+  }
+}

@@ -292,6 +292,10 @@ python3 -S stocklab.py portfolio verify-run --snapshot my-portfolio.snapshot.jso
 
 在每个市场的账本中用 `strategy` 替换 `sma_lookback`，即可按账本选择固定权重、单均线、双均线或动量。沿用 `weights` 定义标的和基础权重，未分配的部分留作现金。旧计划和旧冻结快照仍可读。运行方法、参数和自定义插件接口见[策略开发指南](docs/strategy-framework.md)，双市场配置见[合成示例](examples/portfolio-strategies-synthetic.json)。
 
+### Strategy Evaluation V1
+
+在同一份冻结快照上比较多种策略及固定权重基准。各市场按本地交易日做参数网格搜索、Walk-forward 验证和最终样本外评估，并生成带收益曲线的离线 HTML 报告。命令、合成配置和指标口径见[策略评估指南](docs/strategy-evaluation.md)。
+
 ## v0.12：离线订单管理、风控和对账
 
 ```bash
