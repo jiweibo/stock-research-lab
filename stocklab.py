@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import paper_ledger
 import research_data
 import portfolio
+import portfolio_evaluation
 import oms
 import paper_observe
 import paper_collect
@@ -278,7 +279,7 @@ def parse(argv=None):
     backtest.add_argument('--output', type=Path, help='新建 JSON 回测结果（含逐日净值与成交明细）')
     paper_ledger.add_parser(cmd, ROOT / "data" / "paper.sqlite3")
     research_data.add_parser(cmd)
-    portfolio.add_parser(cmd)
+    portfolio_evaluation.add_parser(portfolio.add_parser(cmd))
     oms.add_parser(cmd)
     paper_observe.add_parser(cmd)
     paper_collect.add_parser(cmd)
@@ -293,8 +294,7 @@ def run(args):
     if args.cmd == 'oms':
         return oms.main(args)
     if args.cmd == 'portfolio':
-        portfolio.main(args)
-        return
+        return args.portfolio_handler(args)
     if args.cmd == 'research':
         research_data.main(args)
         return
