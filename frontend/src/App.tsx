@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import ReactECharts from "echarts-for-react";
+import ReactEChartsCore from "echarts-for-react/lib/core";
+import * as echarts from "echarts/core";
+import { LineChart } from "echarts/charts";
+import { GridComponent, LegendComponent, TooltipComponent } from "echarts/components";
+import { CanvasRenderer } from "echarts/renderers";
 import {
   Activity, ArrowDownToLine, ArrowRight, BarChart3, CheckCircle2, ChevronDown,
   CircleHelp, Clock3, Database, FileJson2, FlaskConical, LayoutDashboard,
   LockKeyhole, Play, RefreshCw, ShieldCheck, TrendingUp, Upload, WalletCards, XCircle,
 } from "lucide-react";
+
+echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 
 type Strategy = {
   name: string; label: string; description: string; history_length: number;
@@ -217,7 +223,7 @@ export default function App() {
                         <Metric label="滚动验证" value={(currentBook.walk_forward?.length ?? 0) + " 轮"} note="训练与验证按时间顺序" />
                         <Metric label="预热窗口" value={currentBook.warmup_sessions + " 日"} note="由最长策略历史长度决定" />
                       </div>
-                      <div className="panel chart-panel"><div className="panel-heading"><div><span className="panel-kicker">03 / PERFORMANCE</span><h3>最终样本外累计收益</h3></div><span className="chart-unit">累计净收益 · %</span></div><ReactECharts option={chartOption} style={{ height: 300, width: "100%" }} notMerge /></div>
+                      <div className="panel chart-panel"><div className="panel-heading"><div><span className="panel-kicker">03 / PERFORMANCE</span><h3>最终样本外累计收益</h3></div><span className="chart-unit">累计净收益 · %</span></div><ReactEChartsCore echarts={echarts} option={chartOption} style={{ height: 300, width: "100%" }} notMerge /></div>
                       <div className="panel"><div className="panel-heading"><div><span className="panel-kicker">04 / COMPARISON</span><h3>策略指标对比</h3></div><span className="chart-unit">本币：{currentBook.currency}</span></div>
                         <div className="table-scroll"><table><thead><tr><th>策略</th><th>净收益</th><th>超额收益</th><th>最大回撤</th><th>Sharpe</th><th>换手率</th><th>交易成本</th></tr></thead><tbody>{resultRows.map((row) => <tr key={row.id}><td><b>{row.id === "benchmark" ? "固定权重基准" : row.id}</b><small>{row.strategy?.name} · {JSON.stringify(row.strategy?.params ?? {})}</small></td><td className={Number(row.metrics?.total_return) >= 0 ? "positive" : "negative"}>{pct(row.metrics?.total_return)}</td><td>{row.excess_return === undefined ? "—" : pct(row.excess_return)}</td><td className="negative">{pct(row.metrics?.max_drawdown)}</td><td>{num(row.metrics?.sharpe)}</td><td>{pct(row.metrics?.turnover)}</td><td>{num(row.metrics?.trading_cost, 2)}</td></tr>)}</tbody></table></div>
                       </div>
