@@ -53,8 +53,8 @@ FastAPI serves frontend/dist when the build exists.
    stocklab.py portfolio freeze as documented in docs/strategy-evaluation.md.
 2. Prepare an evaluation config using the schema in examples/strategy-evaluation-synthetic.json
    and docs/strategy-evaluation.md.
-3. In Strategy Lab, upload the snapshot JSON and evaluation config JSON, then run the
-   evaluation. Alternatively, run the bundled synthetic demo.
+3. In Strategy Lab, upload the snapshot JSON, edit the preloaded evaluation JSON config
+   (or paste your own), then run the evaluation. Alternatively, run the bundled synthetic demo.
 4. Inspect final holdout curves, candidate metrics, walk-forward summaries, and export
    a hash-verified standalone HTML report.
 
