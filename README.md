@@ -443,3 +443,11 @@ python3 stocklab.py paper-observe emgm-check /private/path/emgm-capture-001.json
 - 默认退出码 0 表示完成检查；启用相应 `--require-*` 后不满足条件返回 2；输入不可读或结构不合法返回 1。手续费、同口径现金、T+1 可卖量和券商历史覆盖仍需独立证据，不能靠这个检查验证。本版不联网、不启动终端、不改账本。真实终端尚未验收。
 
 离线自测：用 `examples/emgm-sdk-export-synthetic.json` 和 `examples/emgm-ui-witness-synthetic.json` 替换上面两个路径，预期 `READY_FOR_OFFLINE_REVIEW`、`ORDER_AND_REQUESTED_FILLS_SEEN`，且 `complete_reconciliation` 仍是 `false`。
+
+## Optional Web Console V1
+
+A local React + FastAPI research interface is available as an optional add-on. It provides
+a research overview, built-in strategy catalog, editable evaluation configuration,
+point-in-time snapshot upload, walk-forward and holdout comparison, and verified HTML
+report export. It does not connect to brokers or submit orders. See
+[Web Console V1 setup and API](docs/web-console.md).
