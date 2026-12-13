@@ -45,14 +45,14 @@ export default function App() {
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [market, setMarket] = useState("CN");
   const [snapshotFile, setSnapshotFile] = useState<File | null>(null);
-  const [configFile, setConfigFile] = useState<File | null>(null);
+  const [configText, setConfigText] = useState("");
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    Promise.all([api("/api/health"), api("/api/overview"), api<{ items: Strategy[] }>("/api/strategies")])
-      .then(([h, o, s]) => { setHealth(h); setOverview(o); setStrategies(s.items); })
+    Promise.all([api("/api/health"), api("/api/overview"), api<{ items: Strategy[] }>("/api/strategies"), api<{ config: any }>("/api/demo/inputs")])
+      .then(([h, o, s, demo]) => { setHealth(h); setOverview(o); setStrategies(s.items); setConfigText(JSON.stringify(demo.config, null, 2)); })
       .catch((e) => setError(e.message));
   }, []);
 
@@ -61,7 +61,7 @@ export default function App() {
   const holdout = currentBook?.holdout;
   const results = holdout?.results ?? {};
   const resultRows = Object.entries(results).map(([id, value]: [string, any]) => ({ id, ...value }));
-  const chartOption = useMemo(() => {
+  const chartOption: any = useMemo<any>(() => {
     if (!results || !Object.keys(results).length) return {};
     const benchmark = results.benchmark?.nav ?? [];
     const dates = benchmark.map((point: any) => point.day);
@@ -94,6 +94,7 @@ export default function App() {
     try {
       const data = await api<Evaluation>("/api/demo/evaluation");
       setEvaluation(data);
+      setConfigText(JSON.stringify(data.config, null, 2));
       const firstMarket = Object.keys(data.books)[0];
       if (firstMarket) setMarket(firstMarket);
     } catch (e) { setError(e instanceof Error ? e.message : "演示运行失败"); }
@@ -101,11 +102,12 @@ export default function App() {
   }
 
   async function runUploaded() {
-    if (!snapshotFile || !configFile) { setError("请同时选择冻结快照 JSON 和策略评估配置 JSON。"); return; }
+    if (!snapshotFile) { setError("请先选择由 portfolio freeze 生成的冻结快照 JSON。"); return; }
     setLoading(true); setError("");
     try {
       const [snapshot, config] = await Promise.all([
-        snapshotFile.text().then(JSON.parse), configFile.text().then(JSON.parse),
+        snapshotFile.text().then(JSON.parse),
+        Promise.resolve().then(() => JSON.parse(configText)),
       ]);
       const data = await api<Evaluation>("/api/evaluations", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -114,7 +116,7 @@ export default function App() {
       setEvaluation(data);
       const firstMarket = Object.keys(data.books)[0];
       if (firstMarket) setMarket(firstMarket);
-    } catch (e) { setError(e instanceof Error ? e.message : "评估运行失败"); }
+    } catch (e) { setError(e instanceof Error ? e.message : "评估运行失败，请检查 JSON 配置和快照。"); }
     finally { setLoading(false); }
   }
 
@@ -193,8 +195,8 @@ export default function App() {
                   <button className="demo-button" onClick={runDemo} disabled={loading}><Play size={15} />{loading ? "评估运行中…" : "运行合成示例"}<ArrowRight size={15} /></button>
                   <div className="divider-label"><span>或使用自己的数据</span></div>
                   <FilePicker label="冻结快照" hint="portfolio freeze 输出的 snapshot.json" file={snapshotFile} onChange={setSnapshotFile} />
-                  <FilePicker label="评估配置" hint="strategy-evaluation.json" file={configFile} onChange={setConfigFile} />
-                  <button className="primary-button full-button" onClick={runUploaded} disabled={loading || !snapshotFile || !configFile}><Upload size={15} />运行我的评估</button>
+                  <label className="config-editor"><span>评估配置 JSON <small>可直接修改候选策略、参数网格和验证窗口</small></span><textarea value={configText} onChange={(event) => setConfigText(event.target.value)} rows={13} spellCheck={false} /></label>
+                  <button className="primary-button full-button" onClick={runUploaded} disabled={loading || !snapshotFile || !configText.trim()}><Upload size={15} />运行我的评估</button>
                   <p className="helper-text">文件仅发送至本机 API 临时处理；快照会校验 schema 与 SHA-256，不写入项目数据库。</p>
                 </div>
                 <div className="panel strategy-list-panel"><div className="panel-heading"><div><span className="panel-kicker">02 / CATALOG</span><h3>内置策略</h3></div><span className="count-badge">{strategies.length}</span></div>
