@@ -98,8 +98,8 @@ def _synthetic_schedule(instrument: dict[str, Any], start: str, end: str):
             decision = close + market_data.CLOSE_BUFFER
             sessions.append({
                 "day": day.isoformat(),
-                "close_at": close.isoformat(timespec="seconds").replace("+00:00", "Z"),
-                "decision_at": decision.isoformat(timespec="seconds").replace("+00:00", "Z"),
+                "close_at": close.isoformat(timespec="microseconds").replace("+00:00", "Z"),
+                "decision_at": decision.isoformat(timespec="microseconds").replace("+00:00", "Z"),
             })
         day += timedelta(days=1)
     return sessions, "Synthetic weekday calendar (demo only; not an exchange calendar)"
