@@ -24,7 +24,7 @@ ledger.
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-web.txt
-npm install --prefix frontend
+npm ci --prefix frontend
 npm run dev --prefix frontend
 \`\`\`
 
@@ -71,3 +71,24 @@ FastAPI serves frontend/dist when the build exists.
 The existing scripts/verify.sh and CLI workflows remain independent of the optional web
 requirements. Web-specific tests and the production frontend build run in the dedicated
 Web Console verification GitHub Actions workflow.
+
+## Frontend checks
+
+Use Node 22 and the optional Python environment above. From the repository root:
+
+```bash
+cd frontend
+npm ci
+npm audit
+npm run build
+npx playwright install --only-shell chromium
+npm test
+```
+
+If you already have Chromium, set `CHROMIUM_PATH` to its executable and skip the
+browser download. Playwright starts a temporary FastAPI server on 127.0.0.1:18763
+and tests the built files with the bundled synthetic inputs. Rebuild after editing.
+The overview and empty editor should load under 300 kB of minified JavaScript.
+The chart and canvas renderer load with the first holdout results. Each individual
+JavaScript file should stay below 500 kB. Chart download failures leave the comparison
+tables and verified HTML export available.

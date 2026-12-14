@@ -9,5 +9,14 @@ export default defineConfig({
     strictPort: true,
     proxy: { "/api": "http://127.0.0.1:8000" },
   },
-  build: { outDir: "dist", emptyOutDir: true },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          // Keep the canvas renderer separate from the lazy chart without preloading either.
+          if (id.includes("/node_modules/zrender/")) return "zrender";
+        },
+      },
+    },
+  },
 });

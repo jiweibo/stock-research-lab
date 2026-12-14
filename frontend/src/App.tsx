@@ -1,17 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import ReactEChartsCore from "echarts-for-react/lib/core";
-import * as echarts from "echarts/core";
-import { LineChart } from "echarts/charts";
-import { GridComponent, LegendComponent, TooltipComponent } from "echarts/components";
-import { CanvasRenderer } from "echarts/renderers";
+import type { HoldoutResults } from "./HoldoutChart";
 import {
   Activity, ArrowDownToLine, ArrowRight, BarChart3, CheckCircle2, ChevronDown,
   CircleHelp, Clock3, Database, FileJson2, FlaskConical, LayoutDashboard,
   LockKeyhole, Play, RefreshCw, ShieldCheck, TrendingUp, Upload, WalletCards, XCircle,
 } from "lucide-react";
-
-echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 
 type Strategy = {
   name: string; label: string; description: string; history_length: number;
@@ -51,49 +45,34 @@ export default function App() {
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [market, setMarket] = useState("CN");
   const [snapshotFile, setSnapshotFile] = useState<File | null>(null);
-  const [configText, setConfigText] = useState("");
+  const [configText, setConfigText] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    Promise.all([api("/api/health"), api("/api/overview"), api<{ items: Strategy[] }>("/api/strategies"), api<{ config: any }>("/api/demo/inputs")])
-      .then(([h, o, s, demo]) => { setHealth(h); setOverview(o); setStrategies(s.items); setConfigText(JSON.stringify(demo.config, null, 2)); })
+    Promise.all([api("/api/health"), api("/api/overview"), api<{ items: Strategy[] }>("/api/strategies")])
+      .then(([h, o, s]) => { setHealth(h); setOverview(o); setStrategies(s.items); })
       .catch((e) => setError(e.message));
   }, []);
+
+  // The demo payload includes a full snapshot. Only the editor needs its defaults.
+  useEffect(() => {
+    if (page !== "strategy" || loading || configText !== null) return;
+    const controller = new AbortController();
+    api<{ config: unknown }>("/api/demo/inputs", { signal: controller.signal })
+      .then(({ config }) => {
+        if (!controller.signal.aborted) setConfigText(JSON.stringify(config, null, 2));
+      })
+      .catch((e) => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
+  }, [page, loading, configText]);
 
   const currentBook = evaluation?.books?.[market] ?? (Object.values(evaluation?.books ?? {})[0] as any);
   const currentMarket = evaluation?.books?.[market] ? market : Object.keys(evaluation?.books ?? {})[0];
   const holdout = currentBook?.holdout;
   const results = holdout?.results ?? {};
   const resultRows = Object.entries(results).map(([id, value]: [string, any]) => ({ id, ...value }));
-  const chartOption: any = useMemo<any>(() => {
-    if (!results || !Object.keys(results).length) return {};
-    const benchmark = results.benchmark?.nav ?? [];
-    const dates = benchmark.map((point: any) => point.day);
-    const series = Object.entries(results).map(([id, item]: [string, any]) => {
-      const nav = item.nav ?? [];
-      const base = Number(nav[0]?.nav ?? 1);
-      return {
-        name: id === "benchmark" ? "固定权重基准" : id,
-        type: "line",
-        smooth: false,
-        symbol: "circle",
-        symbolSize: 5,
-        showSymbol: nav.length < 20,
-        lineStyle: { width: id === "benchmark" ? 2 : 2.5, type: id === "benchmark" ? "dashed" : "solid" },
-        data: nav.map((point: any) => (Number(point.nav) / base - 1) * 100),
-      };
-    });
-    return {
-      tooltip: { trigger: "axis", valueFormatter: (value: number) => value.toFixed(2) + "%" },
-      legend: { top: 4, textStyle: { color: "#a8b5c8" } },
-      grid: { left: 54, right: 22, top: 42, bottom: 34 },
-      xAxis: { type: "category", data: dates, boundaryGap: false, axisLabel: { color: "#8291a8" }, axisLine: { lineStyle: { color: "#29364a" } } },
-      yAxis: { type: "value", axisLabel: { color: "#8291a8", formatter: "{value}%" }, splitLine: { lineStyle: { color: "#202d40" } } },
-      series,
-    };
-  }, [results]);
 
   async function runDemo() {
     setLoading(true); setError("");
@@ -109,6 +88,7 @@ export default function App() {
 
   async function runUploaded() {
     if (!snapshotFile) { setError("请先选择由 portfolio freeze 生成的冻结快照 JSON。"); return; }
+    if (!configText?.trim()) { setError("请填写评估配置 JSON。"); return; }
     setLoading(true); setError("");
     try {
       const [snapshot, config] = await Promise.all([
@@ -201,8 +181,8 @@ export default function App() {
                   <button className="demo-button" onClick={runDemo} disabled={loading}><Play size={15} />{loading ? "评估运行中…" : "运行合成示例"}<ArrowRight size={15} /></button>
                   <div className="divider-label"><span>或使用自己的数据</span></div>
                   <FilePicker label="冻结快照" hint="portfolio freeze 输出的 snapshot.json" file={snapshotFile} onChange={setSnapshotFile} />
-                  <label className="config-editor"><span>评估配置 JSON <small>可直接修改候选策略、参数网格和验证窗口</small></span><textarea value={configText} onChange={(event) => setConfigText(event.target.value)} rows={13} spellCheck={false} /></label>
-                  <button className="primary-button full-button" onClick={runUploaded} disabled={loading || !snapshotFile || !configText.trim()}><Upload size={15} />运行我的评估</button>
+                  <label className="config-editor"><span>评估配置 JSON <small>可直接修改候选策略、参数网格和验证窗口</small></span><textarea value={configText ?? ""} onChange={(event) => setConfigText(event.target.value)} rows={13} spellCheck={false} /></label>
+                  <button className="primary-button full-button" onClick={runUploaded} disabled={loading || !snapshotFile || !configText?.trim()}><Upload size={15} />运行我的评估</button>
                   <p className="helper-text">文件仅发送至本机 API 临时处理；快照会校验 schema 与 SHA-256，不写入项目数据库。</p>
                 </div>
                 <div className="panel strategy-list-panel"><div className="panel-heading"><div><span className="panel-kicker">02 / CATALOG</span><h3>内置策略</h3></div><span className="count-badge">{strategies.length}</span></div>
@@ -223,7 +203,11 @@ export default function App() {
                         <Metric label="滚动验证" value={(currentBook.walk_forward?.length ?? 0) + " 轮"} note="训练与验证按时间顺序" />
                         <Metric label="预热窗口" value={currentBook.warmup_sessions + " 日"} note="由最长策略历史长度决定" />
                       </div>
-                      <div className="panel chart-panel"><div className="panel-heading"><div><span className="panel-kicker">03 / PERFORMANCE</span><h3>最终样本外累计收益</h3></div><span className="chart-unit">累计净收益 · %</span></div><ReactEChartsCore echarts={echarts} option={chartOption} style={{ height: 300, width: "100%" }} notMerge /></div>
+                      <div className="panel chart-panel"><div className="panel-heading"><div><span className="panel-kicker">03 / PERFORMANCE</span><h3>最终样本外累计收益</h3></div><span className="chart-unit">累计净收益 · %</span></div>
+                        {resultRows.length ? (
+                          <DeferredChart results={results} />
+                        ) : <div className="chart-message">暂无收益数据</div>}
+                      </div>
                       <div className="panel"><div className="panel-heading"><div><span className="panel-kicker">04 / COMPARISON</span><h3>策略指标对比</h3></div><span className="chart-unit">本币：{currentBook.currency}</span></div>
                         <div className="table-scroll"><table><thead><tr><th>策略</th><th>净收益</th><th>超额收益</th><th>最大回撤</th><th>Sharpe</th><th>换手率</th><th>交易成本</th></tr></thead><tbody>{resultRows.map((row) => <tr key={row.id}><td><b>{row.id === "benchmark" ? "固定权重基准" : row.id}</b><small>{row.strategy?.name} · {JSON.stringify(row.strategy?.params ?? {})}</small></td><td className={Number(row.metrics?.total_return) >= 0 ? "positive" : "negative"}>{pct(row.metrics?.total_return)}</td><td>{row.excess_return === undefined ? "—" : pct(row.excess_return)}</td><td className="negative">{pct(row.metrics?.max_drawdown)}</td><td>{num(row.metrics?.sharpe)}</td><td>{pct(row.metrics?.turnover)}</td><td>{num(row.metrics?.trading_cost, 2)}</td></tr>)}</tbody></table></div>
                       </div>
@@ -241,6 +225,27 @@ export default function App() {
       </main>
     </div>
   );
+}
+
+function DeferredChart({ results }: { results: HoldoutResults }) {
+  const [module, setModule] = useState<typeof import("./HoldoutChart") | null>();
+
+  useEffect(() => {
+    let active = true;
+    import("./HoldoutChart")
+      .catch(() => null)
+      .then((loaded) => { if (active) setModule(loaded); });
+    return () => { active = false; };
+  }, []);
+
+  if (module === undefined) {
+    return <div className="chart-message" role="status">正在加载收益曲线…</div>;
+  }
+  if (module === null) {
+    return <div className="chart-message" role="alert">图表加载失败。仍可查看下方指标或导出 HTML 报告。</div>;
+  }
+  const Chart = module.default;
+  return <Chart results={results} />;
 }
 
 function Stat({ icon, label, value, note, tone = "blue" }: { icon: ReactNode; label: string; value: string; note: string; tone?: string }) {
