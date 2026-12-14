@@ -1,0 +1,32 @@
+name: Web Console verification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  web-console:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install optional Web API dependencies
+        run: python -m pip install -r requirements-web.txt
+      - name: Run Web API contract tests
+        run: python -m unittest discover -s tests -p 'test_web_api.py' -v
+      - name: Install frontend dependencies
+        run: npm install --prefix frontend
+      - name: Build frontend
+        run: npm run build --prefix frontend
