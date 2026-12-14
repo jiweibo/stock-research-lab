@@ -27,6 +27,13 @@ jobs:
       - name: Run Web API contract tests
         run: python -m unittest discover -s tests -p 'test_web_api.py' -v
       - name: Install frontend dependencies
-        run: npm install --prefix frontend
+        run: npm ci --prefix frontend
+      - name: Audit production dependencies
+        run: npm audit --prefix frontend --omit=dev --audit-level=moderate
       - name: Build frontend
         run: npm run build --prefix frontend
+      - name: Run browser tests against the production build
+        working-directory: frontend
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm test
