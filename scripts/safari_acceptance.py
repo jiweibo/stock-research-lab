@@ -68,6 +68,21 @@ def canvas_metrics(driver: Any) -> dict[str, float]:
     return result
 
 
+def hover_canvas(driver: Any, canvas: Any, x: float, y: float, action_chains: Any) -> None:
+    """Move to a canvas point expressed from its top-left corner.
+
+    Selenium's move_to_element_with_offset uses the element's in-view center as
+    its origin, unlike Playwright's canvas.hover(position=...) API.
+    """
+    box = driver.execute_script(
+        "const r = arguments[0].getBoundingClientRect(); return {width: r.width, height: r.height};",
+        canvas,
+    )
+    action_chains.move_to_element_with_offset(
+        canvas, round(x - box["width"] / 2), round(y - box["height"] / 2)
+    ).perform()
+
+
 def download_snapshot(directory: Path) -> dict[Path, tuple[int, int]]:
     result = {}
     for path in directory.glob(f"{DOWNLOAD_PREFIX}*.html"):
@@ -261,9 +276,10 @@ def main() -> int:
 
         current = "Canvas Tooltip"
         canvas = driver.find_element(By.CSS_SELECTOR, ".chart-panel canvas")
-        ActionChains(driver).move_to_element_with_offset(canvas, 100, 130).perform()
+        actions = ActionChains(driver)
+        hover_canvas(driver, canvas, 100, 130, actions)
         wait.until(lambda d: d.execute_script("return (window.__stocklabLabels || []).includes('固定权重基准：0.00%')"))
-        ActionChains(driver).move_to_element_with_offset(canvas, max(20, int(metrics["cssWidth"] - 75)), 130).perform()
+        hover_canvas(driver, canvas, max(20, metrics["cssWidth"] - 75), 130, actions)
         wait.until(lambda d: d.execute_script("return (window.__stocklabLabels || []).includes('固定权重基准：-0.02%')"))
         check("Canvas Tooltip", "PASS", "Both known synthetic tooltip values were painted on Canvas after native Safari pointer moves.")
 
