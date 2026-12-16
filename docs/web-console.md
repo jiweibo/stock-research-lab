@@ -89,6 +89,8 @@ If you already have Chromium, set `CHROMIUM_PATH` to its executable and skip the
 browser download. Playwright starts a temporary FastAPI server on 127.0.0.1:18763
 and tests the built files with the bundled synthetic inputs. Rebuild after editing.
 The overview and empty editor should load under 300 kB of minified JavaScript.
-The chart and canvas renderer load with the first holdout results. Each individual
-JavaScript file should stay below 500 kB. Chart download failures leave the comparison
-tables and verified HTML export available.
+The first non-empty holdout loads the Chart.js line chart on demand. Keep the combined
+additional JavaScript below 200 kB and each individual file below 500 kB. The overview,
+empty editor and failed evaluations need no chart download. The comparison tables and
+verified HTML export remain available during a slow download, after a failed import,
+or if the canvas cannot draw the chart.

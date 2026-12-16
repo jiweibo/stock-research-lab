@@ -10,8 +10,7 @@
     "test": "playwright test"
   },
   "dependencies": {
-    "echarts": "6.1.0",
-    "echarts-for-react": "^3.0.2",
+    "chart.js": "4.6.3",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

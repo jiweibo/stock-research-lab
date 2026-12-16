@@ -32,8 +32,9 @@ jobs:
         run: npm audit --prefix frontend --omit=dev --audit-level=moderate
       - name: Build frontend
         run: npm run build --prefix frontend
-      - name: Run browser tests against the production build
+      - name: Run Chromium and WebKit tests against the production build
         working-directory: frontend
         run: |
           npx playwright install --with-deps --only-shell chromium
+          npx playwright install --with-deps webkit
           npm test
