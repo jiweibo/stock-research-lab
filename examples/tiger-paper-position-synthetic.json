@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "broker": "TIGER",
+  "account_type": "PAPER",
+  "segment": "S",
+  "asset_quote_type": "RTH",
+  "currency": "USD",
+  "symbol": "US:DEMO",
+  "close_day": "2025-05-23",
+  "complete": true,
+  "market_value": "927.50",
+  "net_liquidation": "10000.00"
+}

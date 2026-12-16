@@ -5,7 +5,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from urllib.error import HTTPError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
 AV_ENDPOINT = 'https://www.alphavantage.co/query'
@@ -102,15 +102,26 @@ def expected_sessions(ticker, as_of, count, now=None, loader=None):
     return usable[-count:], description
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+# This provider puts its credential in the URL. Only contact the configured host.
+urlopen = build_opener(_NoRedirect()).open
+
+
 def av_get(query, key):
     # Never let HTTP errors expose a URL containing the API key.
     url = AV_ENDPOINT + '?' + urlencode(dict(query, apikey=key))
     try:
-        with urlopen(Request(url, headers={'Accept': 'application/json'}), timeout=12) as res:
+        calendar = query.get('function') == 'EARNINGS_CALENDAR'
+        accept = 'text/csv' if calendar else 'application/json'
+        with urlopen(Request(url, headers={'Accept': accept}), timeout=12) as res:
             data = res.read(1_000_001)
         if len(data) > 1_000_000:
             raise ValueError('Alpha Vantage 响应超过 1 MB')
-        return json.loads(data)
+        return data.decode("utf-8-sig") if calendar else json.loads(data)
     except HTTPError as exc:
         if exc.code == 429:
             raise ValueError('Alpha Vantage 限流；请稍后再试，不自动重试') from None

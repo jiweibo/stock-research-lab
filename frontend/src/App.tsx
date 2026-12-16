@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { HoldoutResults } from "./HoldoutChart";
 import {
@@ -6,6 +6,10 @@ import {
   CircleHelp, Clock3, Database, FileJson2, FlaskConical, LayoutDashboard,
   LockKeyhole, Play, RefreshCw, ShieldCheck, TrendingUp, Upload, WalletCards, XCircle,
 } from "lucide-react";
+
+const StockAnalysis = lazy(() => import("./StockAnalysis").catch(() => ({
+  default: () => <div className="alert-error" role="alert">单股页面加载失败，请刷新后重试。</div>,
+})));
 
 type Strategy = {
   name: string; label: string; description: string; history_length: number;
@@ -38,7 +42,7 @@ function num(value: unknown, digits = 2) {
 function shortHash(value?: string) { return value ? value.slice(0, 12) + "…" : "—"; }
 
 export default function App() {
-  const [page, setPage] = useState<"overview" | "strategy">("overview");
+  const [page, setPage] = useState<"overview" | "strategy" | "stock">("overview");
   const [health, setHealth] = useState<any>(null);
   const [overview, setOverview] = useState<any>(null);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
@@ -136,6 +140,7 @@ export default function App() {
         <div className="workspace-label">WORKSPACE</div>
         <button className={"nav-item " + (page === "overview" ? "active" : "")} onClick={() => setPage("overview")}><LayoutDashboard size={17} />研究总览</button>
         <button className={"nav-item " + (page === "strategy" ? "active" : "")} onClick={() => setPage("strategy")}><FlaskConical size={17} />策略研究</button>
+        <button title="单股分析" className={"nav-item " + (page === "stock" ? "active" : "")} onClick={() => setPage("stock")}><TrendingUp size={17} />单股分析</button>
         <div className="workspace-label nav-spacer">TRADING</div>
         <div className="nav-disabled"><WalletCards size={17} /><span>组合管理</span><small>后续版本</small></div>
         <div className="nav-disabled"><BarChart3 size={17} /><span>模拟交易</span><small>后续版本</small></div>
@@ -147,15 +152,19 @@ export default function App() {
 
       <main className="main-content">
         <header className="topbar">
-          <div className="breadcrumb">Stock Research Lab <span>/</span> {page === "overview" ? "研究总览" : "策略研究"}</div>
+          <div className="breadcrumb">Stock Research Lab <span>/</span> {page === "overview" ? "研究总览" : page === "stock" ? "单股分析" : "策略研究"}</div>
           <div className="topbar-right"><span className="local-pill"><span className="status-dot" /> LOCAL INSTANCE</span><button className="icon-button" title="刷新状态" onClick={() => window.location.reload()}><RefreshCw size={16} /></button></div>
         </header>
 
         {error && <div className="alert-error"><XCircle size={17} /><span>{error}</span><button onClick={() => setError("")}>关闭</button></div>}
 
-        {page === "overview" ? (
+        {page === "stock" ? (
+          <Suspense fallback={<div className="page-wrap" role="status">正在打开单股分析…</div>}>
+            <StockAnalysis onlineEnabled={overview?.market_data_network_access === true} />
+          </Suspense>
+        ) : page === "overview" ? (
           <section className="page-wrap">
-            <div className="page-heading"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h1>研究总览</h1><p>统一查看研究引擎状态，并从可复现的策略评估开始。</p></div><button className="primary-button" onClick={() => setPage("strategy")}><FlaskConical size={16} />进入策略研究<ArrowRight size={16} /></button></div>
+            <div className="page-heading"><div><div className="eyebrow">RESEARCH WORKSPACE</div><h1>研究总览</h1><p>选择单股分析查看趋势与风险，或比较多种策略的历史表现。</p></div><button className="primary-button" onClick={() => setPage("strategy")}><FlaskConical size={16} />进入策略研究<ArrowRight size={16} /></button></div>
             <div className="hero-panel"><div className="hero-copy"><div className="hero-tag"><span className="status-dot" /> RESEARCH ENGINE READY</div><h2>把策略想法变成<br /><em>可验证的研究结果。</em></h2><p>基于点时数据快照执行策略比较、滚动验证和最终样本外评估。所有演示均使用合成数据。</p><button className="hero-button" onClick={() => { setPage("strategy"); void runDemo(); }} disabled={loading}><Play size={15} />运行合成评估<ArrowRight size={15} /></button></div><div className="hero-art"><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="orbit-core"><TrendingUp size={36} /></div><div className="float-chip chip-a">OUT-OF-SAMPLE</div><div className="float-chip chip-b">POINT-IN-TIME</div><div className="float-chip chip-c">REPRODUCIBLE</div></div></div>
             <div className="stats-grid">
               <Stat icon={<Activity size={18} />} label="研究引擎" value={health?.status === "ok" ? "运行正常" : "连接中"} note="本地 Python Runtime" tone="green" />
@@ -170,7 +179,7 @@ export default function App() {
               <Workflow icon={<TrendingUp />} number="03" title="样本外分析" desc="查看 Walk-forward 与最终保留集表现。" status="Web 已支持" active />
               <Workflow icon={<ArrowDownToLine />} number="04" title="导出研究报告" desc="生成包含曲线、指标和逐轮明细的 HTML 报告。" status="Web 已支持" active />
             </div>
-            <div className="notice-panel"><CircleHelp size={18} /><div><b>数据与交易边界</b><p>当前 Web V1 只执行离线研究和样本外评估。不会自动获取行情、连接 IBKR / 掘金账户、创建模拟订单或触发实盘交易。</p></div></div>
+            <div className="notice-panel"><CircleHelp size={18} /><div><b>数据与交易边界</b><p>单股分析默认读取本地日线。美股联网查询需要单独启用。所有页面均不连接券商、不创建订单。</p></div></div>
           </section>
         ) : (
           <section className="page-wrap">
