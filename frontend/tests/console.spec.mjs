@@ -120,6 +120,61 @@ test("a failed canvas draw leaves the table and verified export usable", async (
   expect(readFileSync(await (await download).path(), "utf8")).toContain("最终样本外累计净收益");
 });
 
+test("chart resizes with its responsive results column", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto("/");
+  await button(page, "运行合成评估").click();
+  const canvas = page.locator(".chart-panel canvas");
+  await expect(canvas).toBeVisible();
+
+  const initial = await canvas.evaluate(element => ({
+    cssWidth: element.getBoundingClientRect().width,
+    cssHeight: element.getBoundingClientRect().height,
+    pixelWidth: element.width,
+  }));
+  expect(initial.cssWidth).toBeGreaterThan(500);
+  expect(initial.cssHeight).toBeGreaterThan(250);
+
+  await page.setViewportSize({ width: 980, height: 900 });
+  await expect.poll(() => canvas.evaluate(element => element.getBoundingClientRect().width))
+    .toBeLessThan(initial.cssWidth - 80);
+  await expect.poll(() => canvas.evaluate(element => element.width))
+    .toBeLessThan(initial.pixelWidth);
+
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await expect.poll(() => canvas.evaluate(element => element.getBoundingClientRect().width))
+    .toBeGreaterThan(initial.cssWidth - 20);
+  await expect.poll(() => canvas.evaluate(element => element.getBoundingClientRect().width))
+    .toBeLessThan(initial.cssWidth + 20);
+  await expect.poll(() => canvas.evaluate(element => element.width))
+    .toBeGreaterThan(initial.pixelWidth - 20);
+  await expect.poll(() => canvas.evaluate(element => element.width))
+    .toBeLessThan(initial.pixelWidth + 20);
+  await expect(canvas).toBeVisible();
+});
+
+test("repeated evaluations replace the chart without duplicate canvases or runtime errors", async ({ page }) => {
+  const pageErrors = [];
+  const chartRequests = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  page.on("request", request => {
+    if (request.url().includes("HoldoutChart-")) chartRequests.push(request.url());
+  });
+
+  await page.goto("/");
+  await button(page, "运行合成评估").click();
+  const canvas = page.locator(".chart-panel canvas");
+  await expect(canvas).toBeVisible();
+  await expect(page.locator(".chart-panel canvas")).toHaveCount(1);
+
+  await button(page, "载入合成示例").click();
+  await expect(canvas).toBeVisible();
+  await expect(page.locator(".chart-panel canvas")).toHaveCount(1);
+  await expect(page.locator("tbody").first().getByRole("row")).toHaveCount(4);
+  expect(chartRequests).toHaveLength(1);
+  expect(pageErrors).toEqual([]);
+});
+
 test("a late response for editor defaults cannot overwrite user input", async ({ page }) => {
   let release;
   const pending = new Promise(resolve => { release = resolve; });
