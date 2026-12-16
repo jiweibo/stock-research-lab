@@ -1,15 +1,16 @@
 """Local-only API for the Stock Research Lab web console.
 
-The API reuses the existing offline research engine. It never connects to a broker,
-submits orders, fetches market data, or writes to the project's research databases.
+Research is offline by default. Only an explicitly enabled single-stock request can
+fetch public market data. No broker connections, orders or database writes.
 """
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import market_data
@@ -18,9 +19,11 @@ import portfolio_evaluation
 import portfolio_evaluation_report
 import research_data as pit
 import strategies
-from fastapi import FastAPI, HTTPException
+import stock_analysis
+from analysis_signals import DEFAULTS
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictFloat, StrictInt, StrictStr
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
@@ -30,6 +33,40 @@ app = FastAPI(
     version=VERSION,
     description="Local-only research API. No broker order endpoints are exposed.",
 )
+
+
+class AnalysisRequest(BaseModel, extra="forbid"):
+    symbol: StrictStr = Field(..., max_length=24)
+    mode: Literal["local", "online", "demo"] = "local"
+    source: StrictStr | None = None
+    current_weight_pct: StrictStr | StrictInt | StrictFloat | None = None
+    max_weight_pct: StrictStr | StrictInt | StrictFloat | None = None
+    facts: dict[str, Any] | None = None
+
+
+def _quotes_enabled():
+    return os.getenv("STOCKLAB_WEB_QUOTES") == "1"
+
+
+@app.post("/api/analysis")
+def stock_report(payload: AnalysisRequest, request: Request):
+    if payload.mode == "online":
+        # Browser opt-in also requires a same-origin custom header. No CORS or credentials in JSON.
+        origin = request.headers.get("origin")
+        if (not _quotes_enabled() or request.headers.get("x-stocklab-quotes") != "once"
+                or request.url.hostname not in {"localhost", "127.0.0.1", "::1"}
+                or (origin and origin != str(request.base_url).rstrip("/"))):
+            raise HTTPException(status_code=403, detail="本机服务未授权本次联网查询")
+    try:
+        return stock_analysis.analyze(
+            ROOT / "data" / "research.sqlite3", payload.symbol, mode=payload.mode,
+            source=payload.source, facts=payload.facts,
+            current_weight_pct=payload.current_weight_pct, max_weight_pct=payload.max_weight_pct,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except (TypeError, KeyError, ArithmeticError, OSError):
+        raise HTTPException(status_code=422, detail="无法校验单股输入或数据源响应") from None
 
 
 class EvaluationRequest(BaseModel):
@@ -54,7 +91,7 @@ STRATEGY_CATALOG = [
         "label": "单均线",
         "description": "价格收益指数高于指定窗口均线时保留基础权重。",
         "parameters": [{"name": "lookback", "label": "回看窗口", "type": "integer", "minimum": 2, "maximum": 250, "default": 20}],
-        "defaults": {"lookback": 20},
+        "defaults": DEFAULTS["sma"],
     },
     {
         "name": "dual_sma",
@@ -64,14 +101,14 @@ STRATEGY_CATALOG = [
             {"name": "fast", "label": "短均线窗口", "type": "integer", "minimum": 1, "maximum": 249, "default": 5},
             {"name": "slow", "label": "长均线窗口", "type": "integer", "minimum": 2, "maximum": 250, "default": 20},
         ],
-        "defaults": {"fast": 5, "slow": 20},
+        "defaults": DEFAULTS["dual_sma"],
     },
     {
         "name": "momentum",
         "label": "动量",
         "description": "当前收益指数高于 lookback 个交易日前时保留基础权重。",
         "parameters": [{"name": "lookback", "label": "动量窗口", "type": "integer", "minimum": 1, "maximum": 250, "default": 20}],
-        "defaults": {"lookback": 20},
+        "defaults": DEFAULTS["momentum"],
     },
 ]
 
@@ -151,7 +188,7 @@ def overview():
         "research_engine": "available",
         "strategy_evaluation": "available",
         "broker_writes": False,
-        "market_data_network_access": False,
+        "market_data_network_access": _quotes_enabled(),
     }
 
 

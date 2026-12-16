@@ -2,6 +2,19 @@
 
 独立的本地股票研究项目。不依赖 Raycast，默认不访问券商和交易账户，不生成或提交真实订单。可以用命令行管理自选、查看日线快照和 A 股/美股披露，手动同步两市日线并检查数据质量。核心 CLI 支持 Python 3.10+，建议用 Python 3.11 或 3.12 安装在线/日历依赖。主动取数命令会联网；可选 Paper 采集只连接本机 TWS 或 IB Gateway。冻结交易日历需要本地日历包；基于已冻结快照的回放和验证只需标准库。
 
+## 单股分析 V1
+
+输入 MU 或 CN:600519，查看趋势、财报风险、仓位情景和日线历史回放。默认只读本地缓存。也可在 Web Console 选择「单股分析」。详见[配置、规则、风险与老虎模拟仓位示例](docs/stock-analysis.md)。
+
+```bash
+python3 -S stocklab.py analyze --demo
+python3 -S stocklab.py analyze --demo --tiger-paper examples/tiger-paper-position-synthetic.json
+# 配置交易日历与本机 STOCKLAB_AV_KEY 后，显式查询美股
+python3 stocklab.py analyze MU --online
+```
+
+老虎支持范围为本地标准化模拟仓位文件。研究标签不会触发交易，尚未连接老虎 SDK 或实盘。
+
 ## 在 Mac 上快速体验
 
 解压后进入包含 `stocklab.py` 的目录，执行：
