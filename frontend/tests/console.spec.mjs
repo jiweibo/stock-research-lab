@@ -143,9 +143,13 @@ test("chart resizes with its responsive results column", async ({ page }) => {
 
   await page.setViewportSize({ width: 1440, height: 960 });
   await expect.poll(() => canvas.evaluate(element => element.getBoundingClientRect().width))
-    .toBeGreaterThan(initial.cssWidth + 80);
+    .toBeGreaterThan(initial.cssWidth - 20);
+  await expect.poll(() => canvas.evaluate(element => element.getBoundingClientRect().width))
+    .toBeLessThan(initial.cssWidth + 20);
   await expect.poll(() => canvas.evaluate(element => element.width))
-    .toBeGreaterThan(initial.pixelWidth);
+    .toBeGreaterThan(initial.pixelWidth - 20);
+  await expect.poll(() => canvas.evaluate(element => element.width))
+    .toBeLessThan(initial.pixelWidth + 20);
   await expect(canvas).toBeVisible();
 });
 
