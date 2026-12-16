@@ -11,3 +11,7 @@ data/
 /frontend/*.tsbuildinfo
 /frontend/test-results/
 /frontend/playwright-report/
+
+# Local Tiger configuration and private observations
+tiger_openapi*.properties
+*.tiger-paper.json
