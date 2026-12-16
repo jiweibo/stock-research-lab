@@ -170,3 +170,25 @@ test("repeated evaluations replace the chart without duplicate canvases or runti
   expect(chartRequests).toHaveLength(1);
   expect(pageErrors).toEqual([]);
 });
+
+test("a late response for editor defaults cannot overwrite user input", async ({ page }) => {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/demo/inputs", async route => {
+    const response = await route.fetch();
+    await pending;
+    await route.fulfill({ response });
+  });
+  await page.goto("/");
+  const requested = page.waitForRequest("**/api/demo/inputs");
+  await button(page, "策略研究").click();
+  const defaults = await requested;
+  const aborted = page.waitForEvent("requestfailed", req => req === defaults);
+  const editor = page.locator("textarea");
+  await editor.fill('{"markets":["CN"]}');
+  release();
+  await aborted;
+  await button(page, "研究总览").click();
+  await button(page, "策略研究").click();
+  await expect(editor).toHaveValue('{"markets":["CN"]}');
+});
