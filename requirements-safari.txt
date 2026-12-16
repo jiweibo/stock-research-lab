@@ -1,2 +1,2 @@
 # Optional local-only dependency for native Safari acceptance; not a production dependency.
-selenium==4.54.0
+selenium==4.55.0
