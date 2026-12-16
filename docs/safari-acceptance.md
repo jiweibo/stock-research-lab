@@ -27,12 +27,17 @@ The tool writes a Markdown report and a JSON report. Checks are marked `PASS`, `
 
 ## MacBook setup and execution
 
-Run from the repository root on the MacBook. Use Python 3.10+ and Node 22, matching the Web Console's existing local verification guidance.
+Run from the repository root on the MacBook. First check out the independent patch branch (or the commit containing the patch). Use Python 3.10+ and Node 22, matching the Web Console's existing local verification guidance.
 
 ```bash
-# 1. Create an isolated local test environment.
-python3 -m venv .venv-safari
-source .venv-safari/bin/activate
+git fetch origin
+git checkout test/native-safari-acceptance
+git pull --ff-only
+
+# Create an isolated local test environment outside the repository.
+mkdir -p "$HOME/.venvs"
+python3 -m venv "$HOME/.venvs/stocklab-safari"
+source "$HOME/.venvs/stocklab-safari/bin/activate"
 python -m pip install --upgrade pip
 python -m pip install -r requirements-web.txt -r requirements-safari.txt
 
@@ -49,14 +54,14 @@ If the command is unavailable or remote automation is still disabled, open Safar
 Start the local API in **Terminal A**:
 
 ```bash
-source .venv-safari/bin/activate
+source "$HOME/.venvs/stocklab-safari/bin/activate"
 python -m uvicorn webapp.api:app --host 127.0.0.1 --port 18763
 ```
 
 Run the Safari checks in **Terminal B**:
 
 ```bash
-source .venv-safari/bin/activate
+source "$HOME/.venvs/stocklab-safari/bin/activate"
 python scripts/safari_acceptance.py
 ```
 
