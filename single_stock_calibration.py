@@ -320,6 +320,8 @@ def render_markdown(report):
         '',
         '**研究范围：价格规则样本外校准；非投资建议、非交易信号。**',
         '',
+    if report['input'].get('synthetic'):
+        lines.insert(4, '> 测试警告：此报告使用合成价格，仅验证程序机制，不代表 MU 市场表现。')
         f"- 数据：{report['input']['source']} / 未复权收盘价，{report['input']['start']} 至 {report['input']['end']}，{report['input']['sessions']} 个交易日。",
         f"- 最终保留期：{holdout['evaluation']['start']} 至 {holdout['evaluation']['end']}（{holdout['evaluation']['sessions']} 个交易日）。",
         f"- 滚动验证：{len(book['walk_forward'])} 折；训练 {report['config']['validation']['train_sessions']} 日，验证 {report['config']['validation']['test_sessions']} 日。",
