@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 import paper_ledger
 import stock_analysis
+import single_stock_calibration
 import research_data
 import portfolio
 import portfolio_evaluation
@@ -280,6 +281,7 @@ def parse(argv=None):
     backtest.add_argument('--output', type=Path, help='新建 JSON 回测结果（含逐日净值与成交明细）')
     paper_ledger.add_parser(cmd, ROOT / "data" / "paper.sqlite3")
     stock_analysis.add_parser(cmd)
+    single_stock_calibration.add_parser(cmd)
     research_data.add_parser(cmd)
     portfolio_evaluation.add_parser(portfolio.add_parser(cmd))
     oms.add_parser(cmd)
@@ -291,6 +293,8 @@ def parse(argv=None):
 def run(args):
     if args.cmd == 'analyze':
         return stock_analysis.main(args)
+    if args.cmd == 'calibrate':
+        return single_stock_calibration.main(args)
     if args.cmd == 'paper-collect':
         return paper_collect.main(args)
     if args.cmd == 'paper-observe':
