@@ -65,7 +65,7 @@ class TrendReviewPriceRuleTests(unittest.TestCase):
         self.assertEqual(signal.exposure, D(0))
         self.assertEqual(signal.status, 'wait_price_rules')
 
-    def test_held_scenario_sell_reduce_once_and_hold(self):
+    def test_held_scenario_sell_reduce_each_vote_and_hold(self):
         falling = [D(150) - D(i) / 10 for i in range(calibration.COMBINED_HISTORY)]
         sold = self.strategy.generate(context(falling, '0.9'))['mu']
         self.assertEqual((sold.exposure, sold.status), (D(0), 'sell_all'))
