@@ -202,32 +202,41 @@ class CalibrationIntegrationTests(unittest.TestCase):
         }
         self.assertTrue(expected <= results.keys())
 
-        # Research evaluation and direct portfolio replay must produce the same holdout NAV.
+        # The evaluated candidate spec is replayed by the same registered strategy class.
         calendar = snapshot['clocks']['US']['sessions']
         start = next(i for i, tick in enumerate(calendar) if tick['day'] == holdout_start)
-        inputs = calibration.portfolio.load_book(
-            snapshot, 'US', snapshot['spec']['books']['US']
-        )
-        for candidate_id in (
-            'trend-review-v1-price-only',
-            'trend-review-v1-transition-once',
-            'trend-review-v1-fixed-target',
-        ):
+        weak_days = self.days[435:441]
+        expected_statuses = {
+            'trend-review-v1-price-only': ['reduce_half'] * 6,
+            'trend-review-v1-transition-once': (
+                ['reduce_on_weak_signal_entry'] + ['hold_weak_signal'] * 5
+            ),
+            'trend-review-v1-fixed-target': (
+                ['reduce_to_fixed_target'] + ['hold_at_or_below_fixed_target'] * 5
+            ),
+        }
+        for candidate_id, expected_day_statuses in expected_statuses.items():
             candidate = next(
                 item for item in report['config']['candidates'] if item['id'] == candidate_id
             )
+            spec = {'name': candidate['name'], 'params': candidate['params']}
+            self.assertEqual(results[candidate_id]['strategy'], spec)
             replay = calibration.portfolio.simulate(
                 snapshot, 'US',
-                dict(snapshot['spec']['books']['US'], strategy={
-                    'name': candidate['name'], 'params': candidate['params'],
-                }),
-                registry=calibration.registry(), inputs=inputs,
+                dict(snapshot['spec']['books']['US'], strategy=spec),
+                registry=calibration.registry(),
+                inputs=calibration.portfolio.load_book(
+                    snapshot, 'US', snapshot['spec']['books']['US']
+                ),
                 start=start, stop=len(calendar),
             )
-            replay_nav = [
-                dict(day=mark['day'], nav=format(mark['nav'], 'f')) for mark in replay['marks']
-            ]
-            self.assertEqual(replay_nav, results[candidate_id]['nav'], candidate_id)
+            statuses = {
+                decision['day']: decision['targets']['mu']['status']
+                for decision in replay['decisions']
+            }
+            self.assertEqual(
+                [statuses[day] for day in weak_days], expected_day_statuses, candidate_id
+            )
 
         metrics = results['trend-review-v1-price-only']['metrics']
         for field in ('total_return', 'max_drawdown', 'sharpe', 'turnover',

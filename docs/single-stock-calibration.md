@@ -81,4 +81,4 @@ Run the focused offline tests and the repository verification:
     python3 -S -m unittest discover -s tests -p 'test_portfolio.py' -v
     bash scripts/verify.sh --require-calendars
 
-Tests use deterministic synthetic prices to verify the mechanics only, including consecutive weak-signal days, fixed-target idempotence, legacy compatibility, and equality between walk-forward research NAV and direct portfolio replay NAV. Synthetic test metrics are never presented as MU performance.
+Tests use deterministic synthetic prices to verify the mechanics only, including consecutive weak-signal days, fixed-target idempotence, legacy compatibility, and matching reduction-state decisions when the evaluated candidate configuration is replayed through the portfolio engine. Synthetic test metrics are never presented as MU performance.
