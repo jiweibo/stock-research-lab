@@ -6,7 +6,7 @@ This command calibrates the MU single-stock rules with the rolling validation an
 
 The default experiment uses:
 
-- 250 observations of common warm-up history (the combined rule needs RSI14 and the three default trend tests).
+- 250 observations of common warm-up history (the combined rule needs RSI14 and the three default trend tests). Transition Once derives the previous session's vote state from the same trailing price history; it does not keep mutable state between replay calls.
 - 126 sessions per training window, followed by a non-overlapping 21-session validation window.
 - A final 126-session holdout, never used to select parameters.
 - At least 543 complete sessions to obtain one full rolling fold and the final holdout. The default requests up to 756 sessions for a more useful walk-forward sample.
@@ -38,7 +38,9 @@ The experiment compares:
 
 | Candidate | Rule |
 |---|---|
-| trend-review-v1-price-only | All three default price trend votes for a flat entry, plus RSI14 below 75; held positions sell on zero votes, halve current exposure on every one-vote decision, and otherwise hold |
+| trend-review-v1-price-only | Legacy control: all three default price trend votes plus RSI14 below 75 for entry; held positions sell on zero votes and halve current exposure on every one-vote decision |
+| trend-review-v1-transition-once | Same entry/exit rules; reduce once when the vote count transitions into the one-vote weak-signal state, then hold while that state persists |
+| trend-review-v1-fixed-target | Same entry/exit rules; on a one-vote decision, reduce to min(current exposure, configured fixed target), never increasing an already smaller position |
 | SMA | Search lookbacks 10, 20, 40 and 60 on training windows |
 | Dual SMA | Fast 5; search slow windows 20, 40 and 60 |
 | Momentum | Search lookbacks 10, 20, 40 and 60 |
@@ -49,7 +51,16 @@ The default ledger starts with USD 100,000, charges 5 bps on buys, 0 bps on sell
 
 The combined rule needs the portfolio's current exposure to distinguish flat WAIT from held REDUCE/HOLD. The strategy context now carries an optional exposures mapping, preserving compatibility with existing strategies that do not use it.
 The single-stock book uses a 100% NAV base weight. The zero-cap override and user-selected lower position caps from the interactive review scenario are not swept in V1; this is stated in the JSON assumptions.
-The current scenario function applies REDUCE on every one-vote evaluation, so consecutive one-vote sessions repeatedly halve the remaining position. The replay preserves that literal behavior rather than introducing a one-shot latch.
+
+All three reduction modes are evaluated side by side. The original `legacy_half` mode remains the control and preserves the historical 80% → 40% → 20% behavior. `transition_once` reduces only on entry into the one-vote state; whether the previous session was already in that state is recomputed from the prior price window using the same canonical SMA / Dual SMA / Momentum implementations. This keeps the strategy deterministic and makes rolling research and direct portfolio replay agree without a mutable latch. `fixed_target` is reduce-only: each one-vote decision targets `min(current_exposure, fixed_target_exposure)` rather than multiplying the remaining position again. With unchanged prices and holdings the target is idempotent; market movement, fees and lot rounding can still require small adjustments toward that same target. A position already below the target is never increased.
+
+The CLI exposes the comparison parameters:
+
+    --legacy-reduce-factor 0.5
+    --transition-reduce-factor 0.5
+    --fixed-target-exposure 0.5
+
+The first two values are multipliers applied to current exposure when their respective mode triggers. The fixed target is an exposure multiple of the configured base weight. All three are validated in the inclusive range 0–1.
 
 ## Explicit limitations
 
@@ -70,4 +81,4 @@ Run the focused offline tests and the repository verification:
     python3 -S -m unittest discover -s tests -p 'test_portfolio.py' -v
     bash scripts/verify.sh --require-calendars
 
-Tests use deterministic synthetic prices to verify the mechanics only. Synthetic test metrics are never presented as MU performance.
+Tests use deterministic synthetic prices to verify the mechanics only, including consecutive weak-signal days, fixed-target idempotence, legacy compatibility, and matching reduction-state decisions when the evaluated candidate configuration is replayed through the portfolio engine. Synthetic test metrics are never presented as MU performance.
