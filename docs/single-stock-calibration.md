@@ -37,7 +37,7 @@ The experiment compares:
 
 | Candidate | Rule |
 |---|---|
-| trend-review-v1-price-only | All three default price trend votes for a flat entry, plus RSI14 below 75; held positions sell on zero votes, reduce once to 50% base exposure on one vote, and otherwise hold |
+| trend-review-v1-price-only | All three default price trend votes for a flat entry, plus RSI14 below 75; held positions sell on zero votes, halve current exposure once during a consecutive one-vote episode, and otherwise hold |
 | SMA | Search lookbacks 10, 20, 40 and 60 on training windows |
 | Dual SMA | Fast 5; search slow windows 20, 40 and 60 |
 | Momentum | Search lookbacks 10, 20, 40 and 60 |
