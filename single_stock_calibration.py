@@ -11,6 +11,7 @@ import backtest
 import market_data
 import portfolio
 import portfolio_evaluation
+import portfolio_evaluation_report
 import research_data as pit
 import strategies
 
@@ -376,6 +377,20 @@ def render_markdown(report):
     return '\n'.join(lines)
 
 
+
+def render_html(report):
+    html = portfolio_evaluation_report.render(report['evaluation'])
+    notice = (
+        '<section><h2>MU 价格规则研究边界</h2>'
+        '<p>本报告只验证 trend-review-v1 的价格条件。没有使用历史财务数据，也没有加载拆股/分红公司行动；'
+        '日线可用时点按交易所收盘假设，收益为价格收益，不代表完整基本面策略或实盘结果。</p>'
+        '<p>单股基础权重为净值的 100%。每次一票信号都会将当前敞口减半；连续一票日会连续减仓。</p>'
+    )
+    if report['input'].get('synthetic'):
+        notice += '<p><strong>测试警告：</strong>合成数据仅验证程序机制，不代表 MU 市场表现。</p>'
+    return html.replace('</header>', '</header>' + notice + '</section>', 1)
+
+
 def _load_mu(db, source, requested_sessions, now=None):
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(ZoneInfo(market_data.MARKET_TZ['US'])).date()
@@ -410,7 +425,7 @@ def run(args, *, now=None):
         objective=args.objective, fee_bps=args.fee_bps, sell_fee_bps=args.sell_fee_bps,
         min_fee=args.min_fee, slippage_bps=args.slippage_bps, capital=args.capital,
     )
-    paths = [Path(args.snapshot_output), Path(args.output), Path(args.report)]
+    paths = [Path(args.snapshot_output), Path(args.output), Path(args.report), Path(args.html_report)]
     resolved = [path.expanduser().resolve() for path in paths]
     if len(set(resolved)) != len(resolved):
         raise ValueError('快照、JSON 和 Markdown 输出路径必须互不相同')
@@ -419,10 +434,11 @@ def run(args, *, now=None):
     backtest.atomic_export(paths[0], snap)
     backtest.atomic_export(paths[1], report)
     backtest.atomic_write(paths[2], lambda file: file.write(render_markdown(report)))
+    backtest.atomic_write(paths[3], lambda file: file.write(render_html(report)))
     book = report['evaluation']['books']['US']
     print(f"MU {window.days[0]} 至 {window.days[-1]}：{len(window.days)} 个完整交易日")
     print(f"滚动验证 {len(book['walk_forward'])} 折；最终保留期 {book['holdout']['evaluation']['start']} 至 {book['holdout']['evaluation']['end']}")
-    print(f"快照：{paths[0]}；评估：{paths[1]}；研究报告：{paths[2]}")
+    print(f"快照：{paths[0]}；评估：{paths[1]}；Markdown：{paths[2]}；HTML 图表报告：{paths[3]}")
     print(f"报告 SHA-256：{report['report_sha256']}")
     print('仅价格规则校准；缺少时点财务和公司行动数据，不代表完整基本面策略已验证。未执行交易。')
 
@@ -445,6 +461,7 @@ def add_parser(commands):
     parser.add_argument('--snapshot-output', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True, help='JSON 评估报告，新文件')
     parser.add_argument('--report', type=Path, required=True, help='Markdown 研究报告，新文件')
+    parser.add_argument('--html-report', type=Path, required=True, help='带净值曲线的 HTML 报告，新文件')
 
 
 def main(args):
