@@ -75,13 +75,13 @@ Tests use deterministic synthetic prices to verify the mechanics only. Synthetic
 
 ## Raw MU history acquisition (756+ sessions)
 
-The calibration input must be as-traded, unadjusted MU daily close, not Adj Close. The collector below uses Tiingo EOD because its daily response exposes both close and adjClose, plus divCash and splitFactor on the same daily records. It writes only close into the stocklab CSV; adjusted close and action events remain in the audit manifest. Tiingo's individual plan currently advertises five years of price history, which is sufficient for this 756-session request, and its EOD data license is for internal use only. See https://www.tiingo.com/documentation/end-of-day, https://www.tiingo.com/pricing, and https://www.tiingo.com/products/end-of-day-stock-price-data.
+The calibration input must be as-traded, unadjusted MU daily close, not Adj Close. The collector below uses Tiingo EOD because its daily response exposes both close and adjClose, plus divCash and splitFactor on the same daily records. It writes only close into the stocklab CSV; adjusted close and action events remain in the audit manifest. Tiingo's Starter plan lists 30+ years of EOD price history, which is sufficient for this 756-session request. The five-year figure on its pricing page applies to stock fundamental history, not EOD prices. Its EOD data license is for internal use only. See https://www.tiingo.com/documentation/end-of-day, https://www.tiingo.com/pricing, and https://www.tiingo.com/products/end-of-day-stock-price-data.
 
 ### Provider comparison
 
 | Provider | Raw-price semantics | Corporate actions | Historical access | Assessment |
 |---|---|---|---|---|
-| Tiingo EOD | close is the raw close; adjClose is a separate adjusted field | divCash (ex-date) and splitFactor in the daily response | Individual plan: 5 years; token required | Recommended; one feed provides raw close and action evidence |
+| Tiingo EOD | close is the raw close; adjClose is a separate adjusted field | divCash (ex-date) and splitFactor in the daily response | Starter: 30+ years of EOD prices; token required (the 5-year figure is for fundamentals) | Recommended; one feed provides raw close and action evidence |
 | Alpha Vantage | TIME_SERIES_DAILY returns raw/as-traded OHLC | TIME_SERIES_DAILY_ADJUSTED includes raw OHLC, adjusted close, dividends and splits | compact is 100 rows; full requires Premium | Existing stocklab adapter is intentionally compact and cannot meet the requirement |
 | Massive | Aggregate bars default to split-adjusted; pass adjusted=false for raw prices | Separate corporate-action endpoints | Basic: 2 years; Starter: 5 years | Technically suitable with a paid five-year plan; Basic is insufficient |
 | Yahoo Finance / yfinance | auto_adjust and repair options alter returned OHLC; do not assume a strict as-traded guarantee | actions=True exposes dividends and splits | Multi-year history, but unofficial API behavior | Secondary sanity check only, not the canonical raw source |
