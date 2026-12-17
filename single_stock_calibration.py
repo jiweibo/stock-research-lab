@@ -255,7 +255,7 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
         'listing': 'current MU symbol mapping is assumed valid throughout the sample',
         'combined_rule': 'trend-review-v1 price gates only; earnings, EPS, forward PE, revenue/EPS growth, gross margin and historical PE rank are not evaluated',
         'entry': 'flat: BUY only when all three trend votes pass and RSI14 < 75; otherwise WAIT',
-        'held': 'zero votes SELL; each one-vote decision REDUCE current exposure by half; two or three votes HOLD'
+        'held': 'zero votes SELL; each one-vote decision REDUCE current exposure by half; two or three votes HOLD',
         'execution': 'decision after close; earliest next local session close; no same-close fills',
         'costs': {
             'capital': str(capital), 'fee_bps': str(fee_bps), 'sell_fee_bps': str(sell_fee_bps),
