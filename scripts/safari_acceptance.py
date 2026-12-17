@@ -6,6 +6,7 @@ import argparse
 import datetime as dt
 import ipaddress
 import json
+import re
 import platform
 import shutil
 import sys
@@ -316,54 +317,27 @@ def main() -> int:
         current = "HTML download"
         before = download_snapshot(download_dir)
         started = time.time()
-        driver.execute_script(
-            """
-            (() => {
-              const click0 = HTMLAnchorElement.prototype.click;
-              const revoke0 = URL.revokeObjectURL.bind(URL);
-              let blobUrl = null, revokePending = false;
-              window.__stocklabDownload = {state: 'waiting'};
-              URL.revokeObjectURL = url => {
-                if (url === blobUrl) { revokePending = true; return; }
-                revoke0(url);
-              };
-              HTMLAnchorElement.prototype.click = function() {
-                if (this.download && this.href.startsWith('blob:')) {
-                  const href = this.href, filename = this.download;
-                  blobUrl = href;
-                  window.__stocklabDownload = {state: 'capturing', filename};
-                  fetch(href).then(r => r.blob()).then(async blob => {
-                    const html = await blob.text();
-                    window.__stocklabDownload = {state: 'ready', filename, type: blob.type, size: blob.size,
-                      validHtml: /<!doctype html|<html/i.test(html), hasTitle: html.includes('最终样本外累计净收益'), hasStrategy: html.includes('momentum')};
-                  }).catch(e => window.__stocklabDownload = {state: 'error', error: String(e)}).finally(() => {
-                    if (revokePending) revoke0(href);
-                  });
-                }
-                return click0.call(this);
-              };
-            })();
-            """
-        )
+        # Native download acceptance must preserve production browser timing.
+        # Do not wrap anchor.click(), URL.createObjectURL(), or URL.revokeObjectURL().
         export_button = next(b for b in driver.find_elements(By.TAG_NAME, "button") if "导出 HTML" in b.text)
         export_button.click()
-        wait.until(lambda d: d.execute_script("return window.__stocklabDownload?.state === 'ready'"))
-        probe = driver.execute_script("return window.__stocklabDownload")
-        if not probe["filename"].endswith(".html") or not str(probe["type"]).lower().startswith("text/html"):
-            raise AssertionError(f"Unexpected download metadata: {probe}")
-        if not all(probe.get(key) for key in ("validHtml", "hasTitle", "hasStrategy")):
-            raise AssertionError(f"Generated HTML Blob content check failed: {probe}")
         saved = wait_for_download(download_dir, before, started)
-        content = saved.read_text(encoding="utf-8", errors="replace")
-        if "<html" not in content.lower() or EXPECTED_TITLE not in content or "momentum" not in content:
-            raise AssertionError(f"Saved HTML file content check failed: {saved.name}")
-        check("HTML download", "PASS", f"Blob {probe['type']} ({probe['size']} bytes); Safari saved and verified `{saved.name}` ({saved.stat().st_size} bytes).")
+        content = saved.read_bytes()
+        if not content:
+            raise AssertionError(f"Downloaded HTML is empty: {saved.name}")
+        digest = __import__("hashlib").sha256(content).hexdigest()
+        html = content.decode("utf-8", errors="strict")
+        if not re.fullmatch(r"stocklab-evaluation-\\d{4}-\\d{2}-\\d{2}(?: \\(\\d+\\))?\\.html", saved.name):
+            raise AssertionError(f"Unexpected downloaded filename: {saved.name}")
+        if not re.search(r"<!doctype html|<html", html, re.IGNORECASE) or EXPECTED_TITLE not in html or "momentum" not in html:
+            raise AssertionError(f"Saved HTML integrity check failed: {saved.name}")
+        check("HTML download (native)", "PASS", f"Safari saved {saved.name} ({len(content)} bytes; SHA-256 {digest}).")
 
         current = "Post-export runtime errors"
         errors = driver.execute_script("return window.__stocklabErrors || []")
         if errors:
-            raise AssertionError(f"Runtime errors after export: {errors}")
-        check("Post-export runtime errors", "PASS", "No window errors or unhandled rejections were observed.")
+            raise AssertionError(f"Uncaught window errors or unhandled rejections after instrumentation: {errors}")
+        check("Post-export JavaScript errors", "PASS", "No uncaught window errors or unhandled promise rejections observed after instrumentation began; resource-load events and console messages are outside this boundary.")
         report["overall"] = "PASS"
         report["limitations"].append(f"Safari saved the report in `{download_dir}`; no Safari download preference was modified.")
         return_code = 0
