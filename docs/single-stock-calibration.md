@@ -37,7 +37,7 @@ The experiment compares:
 
 | Candidate | Rule |
 |---|---|
-| trend-review-v1-price-only | All three default price trend votes for a flat entry, plus RSI14 below 75; held positions sell on zero votes, halve current exposure once during a consecutive one-vote episode, and otherwise hold |
+| trend-review-v1-price-only | All three default price trend votes for a flat entry, plus RSI14 below 75; held positions sell on zero votes, halve current exposure on every one-vote decision, and otherwise hold |
 | SMA | Search lookbacks 10, 20, 40 and 60 on training windows |
 | Dual SMA | Fast 5; search slow windows 20, 40 and 60 |
 | Momentum | Search lookbacks 10, 20, 40 and 60 |
@@ -47,6 +47,7 @@ The framework's fixed-weight benchmark is also retained as a reference. Single-s
 
 The combined rule needs the portfolio's current exposure to distinguish flat WAIT from held REDUCE/HOLD. The strategy context now carries an optional exposures mapping, preserving compatibility with existing strategies that do not use it.
 The single-stock book uses a 100% NAV base weight. The zero-cap override and user-selected lower position caps from the interactive review scenario are not swept in V1; this is stated in the JSON assumptions.
+The current scenario function applies REDUCE on every one-vote evaluation, so consecutive one-vote sessions repeatedly halve the remaining position. The replay preserves that literal behavior rather than introducing a one-shot latch.
 
 ## Explicit limitations
 
