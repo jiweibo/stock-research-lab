@@ -1,0 +1,69 @@
+# Single Stock Strategy Calibration V1
+
+This command calibrates the MU single-stock rules with the rolling validation and untouched holdout structure in [Strategy Evaluation V1](strategy-evaluation.md). It is offline and read-only. It does not create orders and every report has executable=false.
+
+## Data requirements
+
+The default experiment uses:
+
+- 250 observations of common warm-up history (the combined rule needs RSI14 and the three default trend tests).
+- 126 sessions per training window, followed by a non-overlapping 21-session validation window.
+- A final 126-session holdout, never used to select parameters.
+- At least 543 complete sessions to obtain one full rolling fold and the final holdout. The default requests up to 756 sessions for a more useful walk-forward sample.
+
+The existing Alpha Vantage compact daily endpoint returns at most 100 observations, which is not enough for this experiment. Import a multi-year, unadjusted close CSV instead. The CSV format is the existing symbol,date,close,currency format:
+
+    python3 stocklab.py import-csv mu-raw-daily.csv --source mu-history --basis raw
+
+Install the exchange calendar dependency, then run the calibration. Output files must be new and have distinct paths:
+
+    python3 -m pip install -r requirements-calendar.txt
+
+    python3 stocklab.py calibrate MU \
+      --source mu-history \
+      --train-sessions 126 \
+      --test-sessions 21 \
+      --holdout-sessions 126 \
+      --objective sharpe \
+      --snapshot-output reports/mu-calibration.snapshot.json \
+      --output reports/mu-calibration.json \
+      --report reports/mu-calibration.md
+
+To pin the holdout boundary across runs, pass --holdout-start YYYY-MM-DD. It must be a local US trading session in the input data. The default boundary is the first session of the final --holdout-sessions observations.
+
+## Strategies and calibration
+
+The experiment compares:
+
+| Candidate | Rule |
+|---|---|
+| trend-review-v1-price-only | All three default price trend votes for a flat entry, plus RSI14 below 75; held positions sell on zero votes, reduce once to 50% base exposure on one vote, and otherwise hold |
+| SMA | Search lookbacks 10, 20, 40 and 60 on training windows |
+| Dual SMA | Fast 5; search slow windows 20, 40 and 60 |
+| Momentum | Search lookbacks 10, 20, 40 and 60 |
+| Buy & Hold | Buy on the first decision and retain the position |
+
+The framework's fixed-weight benchmark is also retained as a reference. Single-strategy parameters are selected independently in each training window using the configured objective (sharpe by default); the following 21-session window evaluates only those selected parameters. The final parameters are selected from the last training window before the holdout. The report includes the selected parameters, fold-level results, compounded walk-forward returns, holdout NAV, maximum drawdown, Sharpe, turnover and trading costs.
+
+The combined rule needs the portfolio's current exposure to distinguish flat WAIT from held REDUCE/HOLD. The strategy context now carries an optional exposures mapping, preserving compatibility with existing strategies that do not use it.
+
+## Explicit limitations
+
+This is deliberately a price-only validation of trend-review-v1, not a validation of the complete fundamental checklist:
+
+1. There is no historical point-in-time feed for earnings dates, EPS, forward PE, revenue/EPS growth, gross margin or historical PE rank. These fields are not populated from current values and are not used in historical entry decisions.
+2. The local bars table stores import time, not the provider's original publication time or revision history. For the frozen evaluation only, each daily close is assumed available at the exchange close. This prevents same-close execution but cannot prove the original vendor's historical availability.
+3. No point-in-time split/dividend events are loaded from this local price cache. Returns are price-only; dividends and corporate-action adjustments are excluded. Large unexplained price jumps are already rejected by the existing single-stock data checks.
+4. Simulated decisions are made after the close and execute no earlier than the next local session close. Fees, slippage and US sale settlement use the existing portfolio simulator. Market impact, partial fills, borrow, taxes and broker-specific constraints are not certified.
+
+A result may therefore support or reject the price-rule hypothesis under these assumptions, but it must not be described as evidence that the full financial-and-event-aware trend-review-v1 rule is effective. To validate the complete rule, first add timestamped historical fundamentals and corporate actions to the frozen research dataset, then run a new untouched holdout.
+
+## Verification
+
+Run the focused offline tests and the repository verification:
+
+    python3 -S -m unittest discover -s tests -p 'test_single_stock_calibration.py' -v
+    python3 -S -m unittest discover -s tests -p 'test_portfolio.py' -v
+    bash scripts/verify.sh --require-calendars
+
+Tests use deterministic synthetic prices to verify the mechanics only. Synthetic test metrics are never presented as MU performance.
