@@ -311,7 +311,7 @@ python3 -S stocklab.py portfolio verify-run --snapshot my-portfolio.snapshot.jso
 
 ### Single Stock Strategy Calibration V1
 
-基于单股分析的 trend-review-v1 价格规则，比较组合规则、单项策略与 Buy & Hold。复用滚动训练/验证和独立保留期，报告收益、回撤、Sharpe、换手率及交易成本。MU 示例、历史数据要求和财务数据局限见[单股策略校准指南](docs/single-stock-calibration.md)。
+基于单股分析的 trend-review-v1 价格规则，比较组合规则、单项策略与 Buy & Hold。复用滚动训练/验证和独立保留期，报告收益、回撤、Sharpe、换手率及交易成本，并生成 Markdown 与带净值曲线的 HTML 报告。MU 示例、历史数据要求和财务数据局限见[单股策略校准指南](docs/single-stock-calibration.md)。
 
 ## v0.12：离线订单管理、风控和对账
 
