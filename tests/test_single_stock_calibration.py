@@ -149,13 +149,14 @@ class CalibrationIntegrationTests(unittest.TestCase):
         self.assertTrue(expected <= results.keys())
         metrics = results['trend-review-v1-price-only']['metrics']
         for field in ('total_return', 'max_drawdown', 'sharpe', 'turnover',
-                      'trading_cost', 'trading_cost_rate'):
+                      'fees', 'slippage_cost', 'trading_cost', 'trading_cost_rate'):
             self.assertIn(field, metrics)
         self.assertEqual(results['buy-and-hold']['metrics']['fill_count'], 1)
         self.assertGreater(D(results['buy-and-hold']['metrics']['trading_cost']), D(0))
         markdown = calibration.render_markdown(report)
         self.assertIn('MU Single Stock Strategy Calibration V1', markdown)
         self.assertIn('price-only', markdown)
+        self.assertIn('测试警告', markdown)
         self.assertIn('没有时点财务数据', markdown)
 
     def test_rejects_insufficient_history_and_non_mu_symbols(self):
