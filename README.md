@@ -309,6 +309,10 @@ python3 -S stocklab.py portfolio verify-run --snapshot my-portfolio.snapshot.jso
 
 在同一份冻结快照上比较多种策略及固定权重基准。各市场按本地交易日做参数网格搜索、Walk-forward 验证和最终样本外评估，并生成带收益曲线的离线 HTML 报告。命令、合成配置和指标口径见[策略评估指南](docs/strategy-evaluation.md)。
 
+### Single Stock Strategy Calibration V1
+
+基于单股分析的 trend-review-v1 价格规则，比较组合规则、单项策略与 Buy & Hold。复用滚动训练/验证和独立保留期，报告收益、回撤、Sharpe、换手率及交易成本。MU 示例、历史数据要求和财务数据局限见[单股策略校准指南](docs/single-stock-calibration.md)。
+
 ## v0.12：离线订单管理、风控和对账
 
 ```bash
