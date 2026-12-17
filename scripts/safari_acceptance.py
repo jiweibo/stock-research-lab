@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from safari_download_checks import snapshot_downloads, validate_saved_download
+from safari_download_checks import snapshot_downloads, validate_saved_download, wait_for_download
 
 DOWNLOAD_PREFIX = "stocklab-evaluation-"
 EXPECTED_TITLE = "最终样本外累计净收益"
@@ -299,7 +299,7 @@ def main() -> int:
         # Do not wrap anchor.click(), URL.createObjectURL(), or URL.revokeObjectURL().
         export_button = next(b for b in driver.find_elements(By.TAG_NAME, "button") if "导出 HTML" in b.text)
         export_button.click()
-        saved = wait_for_download(download_dir, before, started)
+        saved = wait_for_download(download_dir, before)
         artifact = validate_saved_download(saved, before)
         check("HTML download (native)", "PASS",
               f"Safari saved {artifact['filename']} ({artifact['size']} bytes; SHA-256 {artifact['sha256']}).")
