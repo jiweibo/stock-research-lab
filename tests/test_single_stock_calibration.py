@@ -75,7 +75,7 @@ class TrendReviewPriceRuleTests(unittest.TestCase):
         one_vote[-20:-1] = [D(105)] * 19
         one_vote[-1] = D(100)
         reduced = self.strategy.generate(context(one_vote, '0.8'))['mu']
-        self.assertEqual((reduced.exposure, reduced.status), (D('0.4'), 'reduce_half_once'))
+        self.assertEqual((reduced.exposure, reduced.status), (D('0.4'), 'reduce_half'))
 
         # The current scenario contract halves the current exposure on every one-vote decision.
         reduced_again = self.strategy.generate(context(one_vote, '0.4'))['mu']
