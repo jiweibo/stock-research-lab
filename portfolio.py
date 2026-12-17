@@ -255,7 +255,12 @@ def simulate(snap, market, cfg, *, registry=strategies.BUILTINS, inputs=None, st
         history = MappingProxyType({
             ident: tuple(feed[2][history_start:history_end]) for ident, feed in feeds.items()
         })
-        context = strategies.DecisionContext(market, day, tick['decision_at'], history)
+        exposures = MappingProxyType({
+            ident: (prices[ident] * holdings[ident] / nav / Decimal(cfg['weights'][ident])
+                    if nav > ZERO else ZERO)
+            for ident in feeds
+        })
+        context = strategies.DecisionContext(market, day, tick['decision_at'], history, exposures)
         targets = portfolio_targets.build_targets(
             cfg['weights'], strategy.generate(context), nav, holdings, prices, quote_ids, c.lot,
         )

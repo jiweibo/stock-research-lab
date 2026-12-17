@@ -19,6 +19,8 @@ class DecisionContext:
     decision_at: str
     # Oldest to newest, ending at the decision day's total-return index.
     history: Mapping[str, tuple[Decimal, ...]]
+    # Current position as a fraction of the configured base weight. Optional for legacy plugins.
+    exposures: Mapping[str, Decimal] | None = None
 
 
 @dataclass(frozen=True)
