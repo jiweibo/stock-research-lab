@@ -54,7 +54,6 @@ class TrendReviewPriceOnly(strategies.Strategy):
         self.rsi_period = params['rsi_period']
         self.rsi_max = _decimal_param(params, 'rsi_max', 1, 100)
         self.reduce_exposure = _decimal_param(params, 'reduce_exposure', 0, 1)
-        self._reduced = set()
         self._models = (
             strategies.BUILTINS.create({'name': 'sma', 'params': {'lookback': self.sma_lookback}}),
             strategies.BUILTINS.create({'name': 'dual_sma', 'params': {'fast': self.dual_fast, 'slow': self.dual_slow}}),
@@ -77,20 +76,15 @@ class TrendReviewPriceOnly(strategies.Strategy):
             current = context.exposures[ident]
 
             if current <= ZERO:
-                self._reduced.discard(ident)
                 if votes == 3 and rsi is not None and rsi < self.rsi_max:
                     output[ident] = strategies.Signal(ONE, 'buy_price_rules_only')
                 else:
                     output[ident] = strategies.Signal(ZERO, 'wait_price_rules')
             elif votes == 0:
-                self._reduced.discard(ident)
                 output[ident] = strategies.Signal(ZERO, 'sell_all')
-            elif votes == 1 and ident not in self._reduced:
-                self._reduced.add(ident)
-                output[ident] = strategies.Signal(current * self.reduce_exposure, 'reduce_half_once')
+            elif votes == 1:
+                output[ident] = strategies.Signal(current * self.reduce_exposure, 'reduce_half')
             else:
-                if votes != 1:
-                    self._reduced.discard(ident)
                 output[ident] = strategies.Signal(None, 'hold')
         return output
 
@@ -261,7 +255,7 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
         'listing': 'current MU symbol mapping is assumed valid throughout the sample',
         'combined_rule': 'trend-review-v1 price gates only; earnings, EPS, forward PE, revenue/EPS growth, gross margin and historical PE rank are not evaluated',
         'entry': 'flat: BUY only when all three trend votes pass and RSI14 < 75; otherwise WAIT',
-        'held': 'zero votes SELL; on the first one-vote session in an episode REDUCE current exposure by half; repeated one-vote sessions do not compound; two or three votes HOLD',
+        'held': 'zero votes SELL; each one-vote decision REDUCE current exposure by half; two or three votes HOLD'
         'execution': 'decision after close; earliest next local session close; no same-close fills',
         'costs': {
             'capital': str(capital), 'fee_bps': str(fee_bps), 'sell_fee_bps': str(sell_fee_bps),
@@ -357,6 +351,7 @@ def render_markdown(report):
         '- **没有公司行动或历史上市状态输入。** 当前本地日线缓存不提供可追溯的历史拆股、分红及其公告时点；同时假设 MU 代码在整个样本期持续有效。本报告按价格收益处理，不计分红。发生公司行动或上市状态变化的区间应先补齐时点数据再评估。',
         '- **价格可用时点是假设。** 本地 bars 表只有导入时间，没有原始供应方发布时间和修订版本；快照将收盘价视为收盘时已可用。它能避免同日收盘信号同日成交，但不能证明数据供应方历史版本。',
         '- **模拟成交。** 收盘后生成信号，下一交易日收盘模拟成交；手续费和滑点按配置计入。未建模真实盘口冲击、停牌、部分成交、税费差异或券商限制。',
+        '- **减仓规则会逐日复合。** 现有 trend-review-v1 情景规则对每次一票信号都将当前仓位减半；若连续多日维持一票，仓位会继续下降。本回放忠实保留该行为，不将其改写为一次性减仓。',
         '- **避免保留期泄漏。** 参数只在每折训练窗口和最终保留期之前的训练窗口选择。查看保留期后修改规则或参数，应另留未使用数据重新验证。',
         '',
         '## 输入与复现',
