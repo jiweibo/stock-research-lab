@@ -38,8 +38,13 @@ class TrendReviewPriceOnly(strategies.Strategy):
     history_length = COMBINED_HISTORY
 
     def __init__(self, params):
-        pit.fields(params, ('sma_lookback', 'dual_fast', 'dual_slow', 'momentum_lookback',
-                            'rsi_period', 'rsi_max', 'reduce_exposure'))
+        required = {'sma_lookback', 'dual_fast', 'dual_slow', 'momentum_lookback',
+                    'rsi_period', 'rsi_max', 'reduce_exposure'}
+        allowed = required | {'reduce_mode', 'reduce_target_exposure'}
+        if (not isinstance(params, dict) or not required.issubset(params)
+                or params.keys() - allowed):
+            raise ValueError('trend_review_price_only 参数字段无效')
+
         for key in ('sma_lookback', 'dual_fast', 'dual_slow', 'momentum_lookback', 'rsi_period'):
             if type(params[key]) is not int or not 2 <= params[key] <= 250:
                 raise ValueError(f'{key} 须为 2–250 的整数')
@@ -55,33 +60,46 @@ class TrendReviewPriceOnly(strategies.Strategy):
         self.rsi_period = params['rsi_period']
         self.rsi_max = _decimal_param(params, 'rsi_max', 1, 100)
         self.reduce_exposure = _decimal_param(params, 'reduce_exposure', 0, 1)
+        self.reduce_mode = params.get('reduce_mode', 'legacy_half')
+        if self.reduce_mode not in ('legacy_half', 'transition_once', 'fixed_target'):
+            raise ValueError('reduce_mode 须为 legacy_half、transition_once 或 fixed_target')
+        self.reduce_target_exposure = _decimal_param(
+            {'reduce_target_exposure': params.get('reduce_target_exposure', '0.5')},
+            'reduce_target_exposure', 0, 1,
+        )
         self._models = (
             strategies.BUILTINS.create({'name': 'sma', 'params': {'lookback': self.sma_lookback}}),
             strategies.BUILTINS.create({'name': 'dual_sma', 'params': {'fast': self.dual_fast, 'slow': self.dual_slow}}),
             strategies.BUILTINS.create({'name': 'momentum', 'params': {'lookback': self.momentum_lookback}}),
         )
+        self._vote_history_length = max(model.history_length for model in self._models)
+
+    def _votes(self, ident, values, context):
+        """Use the canonical registered price strategies for one historical decision."""
+        votes = 0
+        for model in self._models:
+            history = {ident: tuple(values[-model.history_length:])}
+            model_context = strategies.DecisionContext(
+                context.market, context.day, context.decision_at, history
+            )
+            votes += model.generate(model_context)[ident].status == 'eligible'
+        return votes
 
     def generate(self, context):
         if context.exposures is None:
             raise ValueError('trend_review_price_only 需要组合当前敞口上下文')
-        model_signals = []
-        for model in self._models:
-            model_history = {
-                ident: tuple(values[-model.history_length:])
-                for ident, values in context.history.items()
-            }
-            model_context = strategies.DecisionContext(
-                context.market, context.day, context.decision_at, model_history, context.exposures
-            )
-            model_signals.append(model.generate(model_context))
         output = {}
         for ident, values in context.history.items():
-            required = max(self.sma_lookback, self.dual_slow,
-                           self.momentum_lookback + 1, self.rsi_period + 1)
+            required = max(
+                self.sma_lookback, self.dual_slow, self.momentum_lookback + 1,
+                self.rsi_period + 1,
+                self._vote_history_length + (1 if self.reduce_mode == 'transition_once' else 0),
+            )
             if len(values) < required:
                 output[ident] = strategies.Signal(None, 'warming_up')
                 continue
-            votes = sum(signals[ident].status == 'eligible' for signals in model_signals)
+
+            votes = self._votes(ident, values, context)
             rsi = analysis_signals.indicators(values)['rsi14']
             current = context.exposures[ident]
 
@@ -93,7 +111,24 @@ class TrendReviewPriceOnly(strategies.Strategy):
             elif votes == 0:
                 output[ident] = strategies.Signal(ZERO, 'sell_all')
             elif votes == 1:
-                output[ident] = strategies.Signal(current * self.reduce_exposure, 'reduce_half')
+                if self.reduce_mode == 'legacy_half':
+                    output[ident] = strategies.Signal(
+                        current * self.reduce_exposure, 'reduce_half'
+                    )
+                elif self.reduce_mode == 'transition_once':
+                    previous_votes = self._votes(ident, values[:-1], context)
+                    if previous_votes == 1:
+                        output[ident] = strategies.Signal(None, 'hold_weak_signal')
+                    else:
+                        output[ident] = strategies.Signal(
+                            current * self.reduce_exposure, 'reduce_on_weak_signal_entry'
+                        )
+                else:
+                    target = min(current, self.reduce_target_exposure)
+                    if target < current:
+                        output[ident] = strategies.Signal(target, 'reduce_to_fixed_target')
+                    else:
+                        output[ident] = strategies.Signal(None, 'hold_at_or_below_fixed_target')
             else:
                 output[ident] = strategies.Signal(None, 'hold')
         return output
@@ -127,7 +162,17 @@ def registry():
 
 
 def evaluation_config(holdout_start, *, train_sessions=DEFAULT_TRAIN,
-                      test_sessions=DEFAULT_TEST, objective='sharpe'):
+                      test_sessions=DEFAULT_TEST, objective='sharpe',
+                      legacy_reduce_factor='0.5', transition_reduce_factor='0.5',
+                      fixed_target_exposure='0.5'):
+    common = {
+        'sma_lookback': 20,
+        'dual_fast': 5,
+        'dual_slow': 20,
+        'momentum_lookback': 20,
+        'rsi_period': 14,
+        'rsi_max': '75',
+    }
     return {
         'schema_version': 1,
         'markets': ['US'],
@@ -136,13 +181,28 @@ def evaluation_config(holdout_start, *, train_sessions=DEFAULT_TRAIN,
                 'id': 'trend-review-v1-price-only',
                 'name': 'trend_review_price_only',
                 'params': {
-                    'sma_lookback': 20,
-                    'dual_fast': 5,
-                    'dual_slow': 20,
-                    'momentum_lookback': 20,
-                    'rsi_period': 14,
-                    'rsi_max': '75',
+                    **common,
+                    'reduce_mode': 'legacy_half',
+                    'reduce_exposure': str(legacy_reduce_factor),
+                },
+            },
+            {
+                'id': 'trend-review-v1-transition-once',
+                'name': 'trend_review_price_only',
+                'params': {
+                    **common,
+                    'reduce_mode': 'transition_once',
+                    'reduce_exposure': str(transition_reduce_factor),
+                },
+            },
+            {
+                'id': 'trend-review-v1-fixed-target',
+                'name': 'trend_review_price_only',
+                'params': {
+                    **common,
+                    'reduce_mode': 'fixed_target',
                     'reduce_exposure': '0.5',
+                    'reduce_target_exposure': str(fixed_target_exposure),
                 },
             },
             {'id': 'sma', 'name': 'sma', 'params': {}, 'grid': {'lookback': [10, 20, 40, 60]}},
@@ -159,7 +219,6 @@ def evaluation_config(holdout_start, *, train_sessions=DEFAULT_TRAIN,
             'objective': objective,
         },
     }
-
 
 def build_snapshot(symbol, days, closes, source, *, fee_bps='5', sell_fee_bps='0',
                    min_fee='0', slippage_bps='5', capital='100000', schedule=None):
@@ -222,7 +281,9 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
                      test_sessions=DEFAULT_TEST, holdout_sessions=DEFAULT_HOLDOUT,
                      holdout_start=None, objective='sharpe', fee_bps='5',
                      sell_fee_bps='0', min_fee='0', slippage_bps='5',
-                     capital='100000', schedule=None):
+                     capital='100000', legacy_reduce_factor='0.5',
+                     transition_reduce_factor='0.5', fixed_target_exposure='0.5',
+                     schedule=None):
     if not 2 <= train_sessions <= 1000 or not 2 <= test_sessions <= 250:
         raise ValueError('训练窗口须为 2–1000 日，验证窗口须为 2–250 日')
     if not 2 <= holdout_sessions <= 1000:
@@ -241,8 +302,12 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
         symbol, days, closes, source, fee_bps=fee_bps, sell_fee_bps=sell_fee_bps,
         min_fee=min_fee, slippage_bps=slippage_bps, capital=capital, schedule=schedule,
     )
-    config = evaluation_config(holdout_start, train_sessions=train_sessions,
-                               test_sessions=test_sessions, objective=objective)
+    config = evaluation_config(
+        holdout_start, train_sessions=train_sessions, test_sessions=test_sessions,
+        objective=objective, legacy_reduce_factor=legacy_reduce_factor,
+        transition_reduce_factor=transition_reduce_factor,
+        fixed_target_exposure=fixed_target_exposure,
+    )
     result = portfolio_evaluation.evaluate(snap, config, registry=registry())
     input_info = {
         'symbol': symbol,
@@ -265,7 +330,22 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
         'listing': 'current MU symbol mapping is assumed valid throughout the sample',
         'combined_rule': 'trend-review-v1 price gates only; earnings calendar/date, EPS, forward PE, revenue/EPS growth, gross margin and historical PE rank are not evaluated',
         'entry': 'flat: BUY only when all three trend votes pass and RSI14 < 75; otherwise WAIT',
-        'held': 'zero votes SELL; each one-vote decision REDUCE current exposure by half; two or three votes HOLD',
+        'held': 'zero votes SELL; one vote applies the configured reduction mode; two or three votes HOLD',
+        'reduction_modes': {
+            'legacy_half': {
+                'factor': str(legacy_reduce_factor),
+                'behavior': 'every one-vote decision multiplies current exposure by the factor',
+            },
+            'transition_once': {
+                'factor': str(transition_reduce_factor),
+                'behavior': 'reduce once when votes enter the one-vote state; hold while that state persists',
+                'state_source': 'previous-session price history; no mutable replay state',
+            },
+            'fixed_target': {
+                'target_exposure': str(fixed_target_exposure),
+                'behavior': 'reduce to min(current exposure, target exposure); never increase exposure',
+            },
+        },
         'execution': 'decision after close; earliest next local session close; no same-close fills',
         'costs': {
             'capital': str(capital), 'fee_bps': str(fee_bps), 'sell_fee_bps': str(sell_fee_bps),
@@ -298,7 +378,9 @@ def render_markdown(report):
     book = evaluation['books']['US']
     holdout = book['holdout']
     rows = [
-        ('trend-review-v1-price-only', 'trend-review-v1-price-only（价格规则）'),
+        ('trend-review-v1-price-only', 'trend-review-v1-price-only（连续减半 / Legacy 对照）'),
+        ('trend-review-v1-transition-once', 'Transition Once（状态转换时减仓一次）'),
+        ('trend-review-v1-fixed-target', 'Fixed Target（固定目标仓位上限）'),
         ('sma', 'SMA（训练期选参）'),
         ('dual-sma', 'Dual SMA（训练期选参）'),
         ('momentum', 'Momentum（训练期选参）'),
@@ -361,7 +443,8 @@ def render_markdown(report):
         '- **没有公司行动或历史上市状态输入。** 当前本地日线缓存不提供可追溯的历史拆股、分红及其公告时点；同时假设 MU 代码在整个样本期持续有效。本报告按价格收益处理，不计分红。发生公司行动或上市状态变化的区间应先补齐时点数据再评估。',
         '- **价格可用时点是假设。** 本地 bars 表只有导入时间，没有原始供应方发布时间和修订版本；快照将收盘价视为收盘时已可用。它能避免同日收盘信号同日成交，但不能证明数据供应方历史版本。',
         '- **模拟成交。** 收盘后生成信号，下一交易日收盘模拟成交；手续费和滑点按配置计入。未建模真实盘口冲击、停牌、部分成交、税费差异或券商限制。',
-        '- **减仓规则会逐日复合。** 现有 trend-review-v1 情景规则对每次一票信号都将当前仓位减半；若连续多日维持一票，仓位会继续下降。本回放忠实保留该行为，不将其改写为一次性减仓。',
+        '- **减仓模式对照。** Legacy 每次一票信号都按当前敞口乘以配置系数；Transition Once 只在进入一票弱信号状态时减仓一次，并从前一交易日价格历史推导状态，不依赖可变的进程内状态；Fixed Target 将敞口限制到 min(当前敞口, 配置目标)，不会因目标高于当前敞口而加仓。',
+        '- **参数边界。** --legacy-reduce-factor 和 --transition-reduce-factor 配置减仓比例；--fixed-target-exposure 配置固定目标敞口，均按基础权重倍数解释，范围为 0–1。',
         '- **避免保留期泄漏。** 参数只在每折训练窗口和最终保留期之前的训练窗口选择。查看保留期后修改规则或参数，应另留未使用数据重新验证。',
         '',
         '## 输入与复现',
@@ -384,7 +467,7 @@ def render_html(report):
         '<section><h2>MU 价格规则研究边界</h2>'
         '<p>本报告只验证 trend-review-v1 的价格条件。没有使用历史财务数据，也没有加载拆股/分红公司行动；'
         '日线可用时点按交易所收盘假设，收益为价格收益，不代表完整基本面策略或实盘结果。</p>'
-        '<p>单股基础权重为净值的 100%。每次一票信号都会将当前敞口减半；连续一票日会连续减仓。</p>'
+        '<p>单股基础权重为净值的 100%。报告对照 Legacy 连续减仓、Transition Once 状态转换减仓和 Fixed Target 固定目标敞口三种规则；固定目标采用 reduce-only 约束，不会增加低于目标的现有仓位。</p>'
     )
     if report['input'].get('synthetic'):
         notice += '<p><strong>测试警告：</strong>合成数据仅验证程序机制，不代表 MU 市场表现。</p>'
@@ -424,6 +507,9 @@ def run(args, *, now=None):
         holdout_sessions=args.holdout_sessions, holdout_start=holdout_start,
         objective=args.objective, fee_bps=args.fee_bps, sell_fee_bps=args.sell_fee_bps,
         min_fee=args.min_fee, slippage_bps=args.slippage_bps, capital=args.capital,
+        legacy_reduce_factor=args.legacy_reduce_factor,
+        transition_reduce_factor=args.transition_reduce_factor,
+        fixed_target_exposure=args.fixed_target_exposure,
     )
     paths = [Path(args.snapshot_output), Path(args.output), Path(args.report), Path(args.html_report)]
     resolved = [path.expanduser().resolve() for path in paths]
@@ -453,6 +539,12 @@ def add_parser(commands):
     parser.add_argument('--holdout-start', help='显式指定最终保留期首个本地交易日')
     parser.add_argument('--lookback-sessions', type=int, default=DEFAULT_LOOKBACK)
     parser.add_argument('--objective', choices=('sharpe', 'total_return'), default='sharpe')
+    parser.add_argument('--legacy-reduce-factor', default='0.5',
+                        help='Legacy 每次一票信号时乘以当前敞口的比例（0–1）')
+    parser.add_argument('--transition-reduce-factor', default='0.5',
+                        help='Transition Once 进入一票弱信号状态时的减仓比例（0–1）')
+    parser.add_argument('--fixed-target-exposure', default='0.5',
+                        help='Fixed Target 的基础权重敞口上限（0–1）')
     parser.add_argument('--capital', default='100000')
     parser.add_argument('--fee-bps', default='5')
     parser.add_argument('--sell-fee-bps', default='0')
