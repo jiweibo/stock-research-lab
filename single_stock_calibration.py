@@ -24,7 +24,7 @@ DEFAULT_LOOKBACK = 756
 
 
 def _decimal_param(params, name, low, high):
-    value = pit.number(params[name])
+    value = D(pit.number(params[name]))
     if not D(str(low)) <= value <= D(str(high)):
         raise ValueError(f"{name} 超出允许范围")
     return value
