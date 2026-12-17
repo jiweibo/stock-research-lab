@@ -21,9 +21,10 @@ The suite uses the existing `/api/demo/evaluation` route and bundled synthetic p
 3. **Tooltip** — moves the pointer over the canvas and checks the two known synthetic tooltip values already asserted by PR #14.
 4. **Responsive resize** — resizes the Safari window from 1280 px to 980 px and back, checking CSS and backing-store dimensions.
 5. **Repeated evaluation** — reloads the synthetic example twice, checks that one canvas remains, the lazy chart chunk is loaded once, and no page errors or unhandled rejections were observed.
-6. **HTML download** — clicks the actual Export HTML button, inspects the generated Blob and filename, then checks that Safari saved a new `.html` file in the configured download directory with the expected report title and synthetic strategy.
+6. **HTML download (native)** — clicks the actual Export HTML button with no instrumentation of `anchor.click()`, `URL.createObjectURL()`, or `URL.revokeObjectURL()`. It identifies the changed filesystem artifact and verifies its expected filename, non-empty HTML structure, report title, synthetic strategy, byte length, and SHA-256.
+7. **Blob content diagnostic (separate run)** — `scripts/safari_blob_diagnostic.py` observes the Blob passed to `URL.createObjectURL()` and reads that Blob object with `FileReader`. It returns the original URL unchanged and never wraps `anchor.click()` or `URL.revokeObjectURL()`. This diagnostic is not counted as a native download PASS.
 
-The tool writes a Markdown report and a JSON report. Checks are marked `PASS`, `FAIL`, or `BLOCKED`. A blocked prerequisite is not reported as a Safari pass.
+The native runner writes a Markdown report and a JSON report. Checks are marked `PASS`, `FAIL`, or `BLOCKED`. A blocked prerequisite is not reported as a Safari pass. The offline regression tests validate file identity, filename, HTML completeness, SHA-256 generation, and the separate Blob diagnostic helper.
 
 ## MacBook setup and execution
 
@@ -31,7 +32,7 @@ Run from the repository root on the MacBook. First check out the independent pat
 
 ```bash
 git fetch origin
-git checkout test/native-safari-acceptance
+git checkout fix/safari-download-timing
 git pull --ff-only
 
 # Create an isolated local test environment outside the repository.
@@ -63,6 +64,12 @@ Run the Safari checks in **Terminal B**:
 ```bash
 source "$HOME/.venvs/stocklab-safari/bin/activate"
 python scripts/safari_acceptance.py
+
+# Optional, separate diagnostic session; does not replace the native download check.
+python scripts/safari_blob_diagnostic.py
+
+# Offline helper regression tests (no Safari, server, or network required).
+python -m unittest discover -s scripts -p 'test_safari_download_checks.py' -v
 ```
 
 By default, the script connects only to `http://127.0.0.1:18763` and expects Safari's download directory to be `~/Downloads`. It does not start, stop, or modify the API process. If Safari uses another download directory, pass it explicitly:
@@ -92,7 +99,11 @@ The tool does not change Safari preferences. Safari WebDriver uses an isolated a
 - **FAIL** — a check actually ran and did not meet its assertion. Inspect the recorded Safari version, DPR, tooltip, resize measurements, and downloaded file before changing application code.
 - **BLOCKED** — macOS, SafariDriver, Selenium, the built frontend, the local API, or the download directory was unavailable. Native Safari compatibility was not tested.
 
-Selenium's WebDriver API does not expose native browser download progress. This tool therefore captures the Blob in-page while allowing the real anchor click to proceed, then observes the configured local download directory and validates the saved file. If the download check fails, verify Safari's **Settings → General → File download location** and rerun with `--downloads-dir`; the test never changes that setting automatically.
+Selenium's WebDriver API does not expose native browser download progress. Native acceptance therefore observes the configured local download directory after the unmodified production click and validates the saved artifact. It does not inspect the Blob in the native run. If the download check fails, verify Safari's **Settings → General → File download location** and rerun with `--downloads-dir`; the test never changes that setting automatically.
+
+### JavaScript error observation boundary
+
+The runner records uncaught `window`-level JavaScript exceptions and `unhandledrejection` events after the probe is installed. It intentionally excludes resource-element load errors (for example, a failed image request), console messages, handled/recovered promise rejections, and errors that occurred before instrumentation began. This is a bounded runtime signal, not a complete browser-console or network-error audit.
 
 ## Scope and non-goals
 
