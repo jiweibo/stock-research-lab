@@ -6,7 +6,6 @@ import argparse
 import datetime as dt
 import ipaddress
 import json
-import re
 import platform
 import shutil
 import sys
