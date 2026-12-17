@@ -1,0 +1,175 @@
+"""Deterministic tests for the MU price-only walk-forward calibration."""
+import math
+import unittest
+from datetime import date, timedelta
+from decimal import Decimal as D
+
+import research_data as pit
+import single_stock_calibration as calibration
+import strategies
+
+PARAMS = {
+    'sma_lookback': 20,
+    'dual_fast': 5,
+    'dual_slow': 20,
+    'momentum_lookback': 20,
+    'rsi_period': 14,
+    'rsi_max': '75',
+    'reduce_exposure': '0.5',
+}
+
+
+def context(values, exposure='0'):
+    return strategies.DecisionContext(
+        'US', '2025-01-02', '2025-01-02T21:30:00Z',
+        {'mu': tuple(values)}, {'mu': D(exposure)},
+    )
+
+
+def weekdays(count):
+    result = []
+    current = date(2024, 1, 2)
+    while len(result) < count:
+        if current.weekday() < 5:
+            result.append(current.isoformat())
+        current += timedelta(days=1)
+    return result
+
+
+def fake_schedule(days):
+    def schedule(instrument, start, end):
+        ticks = []
+        for day in days:
+            close = pit.time(day + 'T20:00:00Z')
+            decision = pit.time(day + 'T21:30:00Z')
+            ticks.append(dict(day=day, close_at=close, decision_at=decision))
+        return ticks, 'synthetic-XNYS-calendar'
+    return schedule
+
+
+class TrendReviewPriceRuleTests(unittest.TestCase):
+    def setUp(self):
+        self.strategy = calibration.TrendReviewPriceOnly(PARAMS)
+
+    def test_flat_entry_requires_three_votes_and_rsi_gate(self):
+        rising_with_pullbacks = [
+            D(100) + D(i) / 50 + (D('0.2') if i % 2 else D(0))
+            for i in range(calibration.COMBINED_HISTORY)
+        ]
+        signal = self.strategy.generate(context(rising_with_pullbacks))['mu']
+        self.assertEqual(signal.exposure, D(1))
+        self.assertEqual(signal.status, 'buy_price_rules_only')
+
+        overbought = [D(100) + D(i) / 10 for i in range(calibration.COMBINED_HISTORY)]
+        signal = self.strategy.generate(context(overbought))['mu']
+        self.assertEqual(signal.exposure, D(0))
+        self.assertEqual(signal.status, 'wait_price_rules')
+
+    def test_held_scenario_sell_reduce_once_and_hold(self):
+        falling = [D(150) - D(i) / 10 for i in range(calibration.COMBINED_HISTORY)]
+        sold = self.strategy.generate(context(falling, '0.9'))['mu']
+        self.assertEqual((sold.exposure, sold.status), (D(0), 'sell_all'))
+
+        one_vote = [D(100)] * calibration.COMBINED_HISTORY
+        one_vote[-21] = D(90)
+        one_vote[-20:-1] = [D(105)] * 19
+        one_vote[-1] = D(100)
+        reduced = self.strategy.generate(context(one_vote, '0.8'))['mu']
+        self.assertEqual((reduced.exposure, reduced.status), (D('0.4'), 'reduce_half_once'))
+
+        # Repeated one-vote days do not compound repeated half reductions.
+        held_after_reduction = self.strategy.generate(context(one_vote, '0.4'))['mu']
+        self.assertIsNone(held_after_reduction.exposure)
+        self.assertEqual(held_after_reduction.status, 'hold')
+
+        two_votes = [D(100)] * calibration.COMBINED_HISTORY
+        two_votes[-21] = D(100)
+        two_votes[-20:-5] = [D(100)] * 15
+        two_votes[-5:] = [D(80), D(80), D(80), D(80), D(101)]
+        held = self.strategy.generate(context(two_votes, '0.4'))['mu']
+        self.assertIsNone(held.exposure)
+        self.assertEqual(held.status, 'hold')
+
+    def test_flat_position_never_opens_on_one_vote_and_requires_exposure_context(self):
+        one_vote = [D(100)] * calibration.COMBINED_HISTORY
+        one_vote[-21] = D(90)
+        one_vote[-20:-1] = [D(105)] * 19
+        one_vote[-1] = D(100)
+        signal = self.strategy.generate(context(one_vote, '0'))['mu']
+        self.assertEqual((signal.exposure, signal.status), (D(0), 'wait_price_rules'))
+        legacy_context = strategies.DecisionContext(
+            'US', '2025-01-02', '', {'mu': tuple(one_vote)}
+        )
+        with self.assertRaisesRegex(ValueError, '敞口上下文'):
+            self.strategy.generate(legacy_context)
+
+
+class CalibrationIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.days = weekdays(450)
+        cls.closes = [
+            D(str(round(50 + i * 0.025 + 2.1 * math.sin(i / 11) + 1.1 * math.sin(i / 3.7), 4)))
+            for i in range(len(cls.days))
+        ]
+
+    def test_rolling_holdout_metrics_and_deterministic_replay(self):
+        options = dict(
+            train_sessions=84,
+            test_sessions=21,
+            holdout_sessions=63,
+            objective='total_return',
+            schedule=fake_schedule(self.days),
+        )
+        holdout_start = self.days[-63]
+        snapshot, report = calibration.calibrate_prices(
+            'US:MU', self.days, self.closes, 'synthetic',
+            holdout_start=holdout_start, **options,
+        )
+        repeated_snapshot, repeated = calibration.calibrate_prices(
+            'US:MU', self.days, self.closes, 'synthetic',
+            holdout_start=holdout_start, **options,
+        )
+        self.assertEqual(snapshot['snapshot_sha256'], repeated_snapshot['snapshot_sha256'])
+        self.assertEqual(report['report_sha256'], repeated['report_sha256'])
+        self.assertTrue(report['input']['synthetic'])
+        self.assertEqual(snapshot['dataset']['facts'], [])
+        self.assertEqual(snapshot['dataset']['actions'], [])
+
+        book = report['evaluation']['books']['US']
+        self.assertEqual(book['holdout']['evaluation']['start'], holdout_start)
+        self.assertEqual(book['holdout']['evaluation']['sessions'], 63)
+        self.assertGreaterEqual(len(book['walk_forward']), 2)
+        for left, right in zip(book['walk_forward'], book['walk_forward'][1:]):
+            self.assertLess(left['evaluation']['end'], right['evaluation']['start'])
+
+        results = book['holdout']['results']
+        expected = {'trend-review-v1-price-only', 'sma', 'dual-sma', 'momentum',
+                    'buy-and-hold', 'benchmark'}
+        self.assertTrue(expected <= results.keys())
+        metrics = results['trend-review-v1-price-only']['metrics']
+        for field in ('total_return', 'max_drawdown', 'sharpe', 'turnover',
+                      'trading_cost', 'trading_cost_rate'):
+            self.assertIn(field, metrics)
+        self.assertEqual(results['buy-and-hold']['metrics']['fill_count'], 1)
+        self.assertGreater(D(results['buy-and-hold']['metrics']['trading_cost']), D(0))
+        markdown = calibration.render_markdown(report)
+        self.assertIn('MU Single Stock Strategy Calibration V1', markdown)
+        self.assertIn('price-only', markdown)
+        self.assertIn('没有时点财务数据', markdown)
+
+    def test_rejects_insufficient_history_and_non_mu_symbols(self):
+        with self.assertRaisesRegex(ValueError, '历史不足'):
+            calibration.calibrate_prices(
+                'US:MU', self.days[:300], self.closes[:300], 'synthetic',
+                schedule=fake_schedule(self.days[:300]),
+            )
+        with self.assertRaisesRegex(ValueError, '仅支持 US:MU'):
+            calibration.build_snapshot(
+                'US:AAPL', self.days[:2], self.closes[:2], 'synthetic',
+                schedule=fake_schedule(self.days[:2]),
+            )
+
+
+if __name__ == '__main__':
+    unittest.main()
