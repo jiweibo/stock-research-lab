@@ -224,7 +224,9 @@ class CalibrationIntegrationTests(unittest.TestCase):
                 registry=calibration.registry(), inputs=inputs,
                 start=start, stop=len(calendar),
             )
-            replay_nav = [dict(day=mark['day'], nav=mark['nav']) for mark in replay['marks']]
+            replay_nav = [
+                dict(day=mark['day'], nav=format(mark['nav'], 'f')) for mark in replay['marks']
+            ]
             self.assertEqual(replay_nav, results[candidate_id]['nav'], candidate_id)
 
         metrics = results['trend-review-v1-price-only']['metrics']
