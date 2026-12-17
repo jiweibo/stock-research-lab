@@ -262,6 +262,7 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
         'source': source,
         'basis': 'raw',
         'currency': 'USD',
+        'listing_history': 'assumed_current_mu_symbol_valid_for_entire_window; no historical ticker or delisting events supplied',
         'start': days[0],
         'end': days[-1],
         'sessions': len(days),
@@ -273,6 +274,7 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
     }
     assumptions = {
         'scope': 'price_only',
+        'listing': 'current MU symbol mapping is assumed valid throughout the sample',
         'combined_rule': 'trend-review-v1 price gates only; earnings, EPS, forward PE, revenue/EPS growth, gross margin and historical PE rank are not evaluated',
         'entry': 'flat: BUY only when all three trend votes pass and RSI14 < 75; otherwise WAIT',
         'held': 'zero votes SELL; on the first one-vote session in an episode REDUCE current exposure by half; repeated one-vote sessions do not compound; two or three votes HOLD',
@@ -368,7 +370,7 @@ def render_markdown(report):
         '## 研究边界与局限',
         '',
         '- **没有时点财务数据。** 本次只验证趋势、RSI 和仓位状态转换。财报日期、EPS、Forward PE、营收/EPS 同比、毛利率和历史 PE 分位均未参与历史开仓筛选；不能据此声称完整财务版 trend-review-v1 已通过验证。',
-        '- **没有公司行动输入。** 当前本地日线缓存不提供可追溯的历史拆股、分红及其公告时点，本报告按价格收益处理，不计分红。发生拆股或分红的区间应先补齐时点公司行动数据再评估。',
+        '- **没有公司行动或历史上市状态输入。** 当前本地日线缓存不提供可追溯的历史拆股、分红及其公告时点；同时假设 MU 代码在整个样本期持续有效。本报告按价格收益处理，不计分红。发生公司行动或上市状态变化的区间应先补齐时点数据再评估。',
         '- **价格可用时点是假设。** 本地 bars 表只有导入时间，没有原始供应方发布时间和修订版本；快照将收盘价视为收盘时已可用。它能避免同日收盘信号同日成交，但不能证明数据供应方历史版本。',
         '- **模拟成交。** 收盘后生成信号，下一交易日收盘模拟成交；手续费和滑点按配置计入。未建模真实盘口冲击、停牌、部分成交、税费差异或券商限制。',
         '- **避免保留期泄漏。** 参数只在每折训练窗口和最终保留期之前的训练窗口选择。查看保留期后修改规则或参数，应另留未使用数据重新验证。',
