@@ -308,7 +308,7 @@ def render_markdown(report):
     book = evaluation['books']['US']
     holdout = book['holdout']
     rows = [
-        ('trend-review-v1-price-only', 'trend-review-v1（价格规则）'),
+        ('trend-review-v1-price-only', 'trend-review-v1-price-only（价格规则）'),
         ('sma', 'SMA（训练期选参）'),
         ('dual-sma', 'Dual SMA（训练期选参）'),
         ('momentum', 'Momentum（训练期选参）'),
