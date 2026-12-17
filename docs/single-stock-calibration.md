@@ -46,6 +46,7 @@ The experiment compares:
 The framework's fixed-weight benchmark is also retained as a reference. Single-strategy parameters are selected independently in each training window using the configured objective (sharpe by default); the following 21-session window evaluates only those selected parameters. The final parameters are selected from the last training window before the holdout. The report includes the selected parameters, fold-level results, compounded walk-forward returns, holdout NAV, maximum drawdown, Sharpe, turnover and trading costs.
 
 The combined rule needs the portfolio's current exposure to distinguish flat WAIT from held REDUCE/HOLD. The strategy context now carries an optional exposures mapping, preserving compatibility with existing strategies that do not use it.
+The single-stock book uses a 100% NAV base weight. The zero-cap override and user-selected lower position caps from the interactive review scenario are not swept in V1; this is stated in the JSON assumptions.
 
 ## Explicit limitations
 
