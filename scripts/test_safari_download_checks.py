@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from safari_download_checks import inspect_blob_html, snapshot_downloads, validate_saved_download
+from safari_download_checks import inspect_blob_html, snapshot_downloads, validate_saved_download, wait_for_download
 
 
 VALID = "<!doctype html><html><title>最终样本外累计净收益</title><body>momentum</body></html>"
@@ -22,6 +22,14 @@ class SafariDownloadChecksTest(unittest.TestCase):
             self.assertEqual(result["filename"], path.name)
             self.assertEqual(result["size"], len(VALID.encode("utf-8")))
             self.assertEqual(len(result["sha256"]), 64)
+
+    def test_wait_for_download_uses_changed_file_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            before = snapshot_downloads(directory)
+            path = directory / "stocklab-evaluation-2026-12-17.html"
+            path.write_text(VALID, encoding="utf-8")
+            self.assertEqual(wait_for_download(directory, before, timeout=2), path)
 
     def test_reject_unchanged_file_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
