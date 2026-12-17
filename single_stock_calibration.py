@@ -3,6 +3,7 @@ import json
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import analysis_data as analysis_data
 import backtest
@@ -52,6 +53,7 @@ class TrendReviewPriceOnly(strategies.Strategy):
         self.rsi_period = params['rsi_period']
         self.rsi_max = _decimal_param(params, 'rsi_max', 1, 100)
         self.reduce_exposure = _decimal_param(params, 'reduce_exposure', 0, 1)
+        self._reduced = set()
 
     @staticmethod
     def _wilder(values, period):
@@ -92,16 +94,20 @@ class TrendReviewPriceOnly(strategies.Strategy):
             current = context.exposures[ident]
 
             if current <= ZERO:
+                self._reduced.discard(ident)
                 if votes == 3 and rsi is not None and rsi < self.rsi_max:
                     output[ident] = strategies.Signal(ONE, 'buy_price_rules_only')
                 else:
                     output[ident] = strategies.Signal(ZERO, 'wait_price_rules')
             elif votes == 0:
+                self._reduced.discard(ident)
                 output[ident] = strategies.Signal(ZERO, 'sell_all')
-            elif votes == 1 and current > self.reduce_exposure:
-                # Reduce to a fixed half-base exposure once; do not compound repeated half exits.
-                output[ident] = strategies.Signal(self.reduce_exposure, 'reduce_to_half')
+            elif votes == 1 and ident not in self._reduced:
+                self._reduced.add(ident)
+                output[ident] = strategies.Signal(current * self.reduce_exposure, 'reduce_half_once')
             else:
+                if votes != 1:
+                    self._reduced.discard(ident)
                 output[ident] = strategies.Signal(None, 'hold')
         return output
 
@@ -263,12 +269,13 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
         'price_availability': 'assumed_at_exchange_close; source publication timestamps and revisions are not retained',
         'fundamentals': 'not_available_point_in_time; no current facts were backfilled',
         'corporate_actions': 'not_loaded; dividends and split adjustments are excluded',
+        'synthetic': source == 'synthetic',
     }
     assumptions = {
         'scope': 'price_only',
         'combined_rule': 'trend-review-v1 price gates only; earnings, EPS, forward PE, revenue/EPS growth, gross margin and historical PE rank are not evaluated',
         'entry': 'flat: BUY only when all three trend votes pass and RSI14 < 75; otherwise WAIT',
-        'held': 'zero votes SELL; one vote REDUCE to 50% of base exposure once; two or three votes HOLD',
+        'held': 'zero votes SELL; on the first one-vote session in an episode REDUCE current exposure by half; repeated one-vote sessions do not compound; two or three votes HOLD',
         'execution': 'decision after close; earliest next local session close; no same-close fills',
         'costs': {
             'capital': str(capital), 'fee_bps': str(fee_bps), 'sell_fee_bps': str(sell_fee_bps),
@@ -376,7 +383,7 @@ def render_markdown(report):
 
 def _load_mu(db, source, requested_sessions, now=None):
     now = now or datetime.now(timezone.utc)
-    today = now.astimezone(__import__('zoneinfo').ZoneInfo(market_data.MARKET_TZ['US'])).date()
+    today = now.astimezone(ZoneInfo(market_data.MARKET_TZ['US'])).date()
     sessions, calendar = market_data.expected_sessions('US:MU', None, requested_sessions, now=now)
     if not sessions:
         raise ValueError(f'无法取得 MU 交易日历：{calendar}')
@@ -390,6 +397,8 @@ def run(args, *, now=None):
     if symbol != 'US:MU':
         raise ValueError('Single Stock Strategy Calibration V1 当前以 MU 为研究示例，仅接受 MU / US:MU')
     source = pit.token(args.source or market_data.DEFAULT_SOURCE['US'])
+    if source == 'synthetic':
+        raise ValueError('MU 校准禁止使用合成行情；请导入真实的多年度未复权日线')
     minimum = (COMBINED_HISTORY - 1) + args.train_sessions + args.test_sessions + args.holdout_sessions + args.test_sessions
     requested = max(args.lookback_sessions, minimum)
     window, calendar = _load_mu(args.db, source, requested, now=now)
