@@ -27,7 +27,8 @@ Install the exchange calendar dependency, then run the calibration. Output files
       --objective sharpe \
       --snapshot-output reports/mu-calibration.snapshot.json \
       --output reports/mu-calibration.json \
-      --report reports/mu-calibration.md
+      --report reports/mu-calibration.md \
+      --html-report reports/mu-calibration.html
 
 To pin the holdout boundary across runs, pass --holdout-start YYYY-MM-DD. It must be a local US trading session in the input data. The default boundary is the first session of the final --holdout-sessions observations.
 
