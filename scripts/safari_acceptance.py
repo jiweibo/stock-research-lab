@@ -9,12 +9,13 @@ import json
 import platform
 import shutil
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+from safari_download_checks import snapshot_downloads, validate_saved_download, wait_for_download
 
 DOWNLOAD_PREFIX = "stocklab-evaluation-"
 EXPECTED_TITLE = "最终样本外累计净收益"
@@ -83,42 +84,6 @@ def hover_canvas(driver: Any, canvas: Any, x: float, y: float, action_chains: An
     ).perform()
 
 
-def download_snapshot(directory: Path) -> dict[Path, tuple[int, int]]:
-    result = {}
-    for path in directory.glob(f"{DOWNLOAD_PREFIX}*.html"):
-        try:
-            stat = path.stat()
-            result[path.resolve()] = (stat.st_size, stat.st_mtime_ns)
-        except OSError:
-            pass
-    return result
-
-
-def wait_for_download(directory: Path, before: dict[Path, tuple[int, int]], started: float, timeout: int = 30) -> Path:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        candidates = []
-        for path in directory.glob(f"{DOWNLOAD_PREFIX}*.html"):
-            try:
-                stat = path.stat()
-            except OSError:
-                continue
-            old = before.get(path.resolve())
-            if stat.st_size and stat.st_mtime >= started - 2 and (old is None or old != (stat.st_size, stat.st_mtime_ns)):
-                candidates.append(path)
-        if candidates:
-            path = max(candidates, key=lambda item: item.stat().st_mtime_ns)
-            size = path.stat().st_size
-            time.sleep(0.35)
-            if path.exists() and path.stat().st_size == size and size:
-                return path
-        time.sleep(0.25)
-    raise AssertionError(
-        f"No new {DOWNLOAD_PREFIX}*.html appeared in {directory}; check Safari's download location "
-        "or pass --downloads-dir."
-    )
-
-
 def write_report(report: dict[str, Any], path: Path | None) -> tuple[Path, Path]:
     if path is None:
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -165,7 +130,7 @@ def main() -> int:
         "overall": "BLOCKED", "checks": [],
         "limitations": [
             "Only the repository's bundled synthetic demo evaluation is used; no market data, broker account, credential, or order API is accessed.",
-            "The HTML download check validates the Blob, the native Safari download click, and the saved file in the configured local download directory.",
+            "Native download acceptance validates the uninstrumented Safari click and saved artifact; Blob-content inspection is a separate diagnostic run.",
             "This report is specific to the recorded macOS and Safari versions; it does not certify iOS Safari or other Safari versions.",
         ],
     }
@@ -247,8 +212,20 @@ def main() -> int:
               if (this.canvas && this.canvas.closest('.chart-panel')) window.__stocklabLabels.push(String(text));
               return result;
             };
-            addEventListener('error', e => window.__stocklabErrors.push(String(e.message || 'error')));
-            addEventListener('unhandledrejection', e => window.__stocklabErrors.push(String(e.reason || 'rejection')));
+            addEventListener('error', e => {
+              // Window-level script exceptions only; ignore resource element load failures.
+              if (e.target !== window) return;
+              window.__stocklabErrors.push({
+                kind: 'error', message: String(e.message || 'error'),
+                filename: String(e.filename || ''), line: Number(e.lineno || 0)
+              });
+            });
+            addEventListener('unhandledrejection', e => {
+              window.__stocklabErrors.push({
+                kind: 'unhandledrejection',
+                reason: String(e.reason && (e.reason.stack || e.reason.message) || e.reason || 'rejection')
+              });
+            });
             window.__stocklabDemoFetches = {done: 0};
             const fetch0 = window.fetch.bind(window);
             window.fetch = (input, ...rest) => {
@@ -314,56 +291,21 @@ def main() -> int:
         check("Repeated evaluation", "PASS", "Two reloads; one canvas; lazy chart chunk loaded once; no page errors or unhandled rejections.")
 
         current = "HTML download"
-        before = download_snapshot(download_dir)
-        started = time.time()
-        driver.execute_script(
-            """
-            (() => {
-              const click0 = HTMLAnchorElement.prototype.click;
-              const revoke0 = URL.revokeObjectURL.bind(URL);
-              let blobUrl = null, revokePending = false;
-              window.__stocklabDownload = {state: 'waiting'};
-              URL.revokeObjectURL = url => {
-                if (url === blobUrl) { revokePending = true; return; }
-                revoke0(url);
-              };
-              HTMLAnchorElement.prototype.click = function() {
-                if (this.download && this.href.startsWith('blob:')) {
-                  const href = this.href, filename = this.download;
-                  blobUrl = href;
-                  window.__stocklabDownload = {state: 'capturing', filename};
-                  fetch(href).then(r => r.blob()).then(async blob => {
-                    const html = await blob.text();
-                    window.__stocklabDownload = {state: 'ready', filename, type: blob.type, size: blob.size,
-                      validHtml: /<!doctype html|<html/i.test(html), hasTitle: html.includes('最终样本外累计净收益'), hasStrategy: html.includes('momentum')};
-                  }).catch(e => window.__stocklabDownload = {state: 'error', error: String(e)}).finally(() => {
-                    if (revokePending) revoke0(href);
-                  });
-                }
-                return click0.call(this);
-              };
-            })();
-            """
-        )
+        before = snapshot_downloads(download_dir)
+        # Native download acceptance must preserve production browser timing.
+        # Do not wrap anchor.click(), URL.createObjectURL(), or URL.revokeObjectURL().
         export_button = next(b for b in driver.find_elements(By.TAG_NAME, "button") if "导出 HTML" in b.text)
         export_button.click()
-        wait.until(lambda d: d.execute_script("return window.__stocklabDownload?.state === 'ready'"))
-        probe = driver.execute_script("return window.__stocklabDownload")
-        if not probe["filename"].endswith(".html") or not str(probe["type"]).lower().startswith("text/html"):
-            raise AssertionError(f"Unexpected download metadata: {probe}")
-        if not all(probe.get(key) for key in ("validHtml", "hasTitle", "hasStrategy")):
-            raise AssertionError(f"Generated HTML Blob content check failed: {probe}")
-        saved = wait_for_download(download_dir, before, started)
-        content = saved.read_text(encoding="utf-8", errors="replace")
-        if "<html" not in content.lower() or EXPECTED_TITLE not in content or "momentum" not in content:
-            raise AssertionError(f"Saved HTML file content check failed: {saved.name}")
-        check("HTML download", "PASS", f"Blob {probe['type']} ({probe['size']} bytes); Safari saved and verified `{saved.name}` ({saved.stat().st_size} bytes).")
+        saved = wait_for_download(download_dir, before)
+        artifact = validate_saved_download(saved, before)
+        check("HTML download (native)", "PASS",
+              f"Safari saved {artifact['filename']} ({artifact['size']} bytes; SHA-256 {artifact['sha256']}).")
 
         current = "Post-export runtime errors"
         errors = driver.execute_script("return window.__stocklabErrors || []")
         if errors:
-            raise AssertionError(f"Runtime errors after export: {errors}")
-        check("Post-export runtime errors", "PASS", "No window errors or unhandled rejections were observed.")
+            raise AssertionError(f"Uncaught window errors or unhandled rejections after instrumentation: {errors}")
+        check("Post-export JavaScript errors", "PASS", "No uncaught window errors or unhandled promise rejections observed after instrumentation began; resource-load events and console messages are outside this boundary.")
         report["overall"] = "PASS"
         report["limitations"].append(f"Safari saved the report in `{download_dir}`; no Safari download preference was modified.")
         return_code = 0
