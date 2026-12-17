@@ -63,6 +63,16 @@ class TrendReviewPriceOnly(strategies.Strategy):
     def generate(self, context):
         if context.exposures is None:
             raise ValueError('trend_review_price_only 需要组合当前敞口上下文')
+        model_signals = []
+        for model in self._models:
+            model_history = {
+                ident: tuple(values[-model.history_length:])
+                for ident, values in context.history.items()
+            }
+            model_context = strategies.DecisionContext(
+                context.market, context.day, context.decision_at, model_history, context.exposures
+            )
+            model_signals.append(model.generate(model_context))
         output = {}
         for ident, values in context.history.items():
             required = max(self.sma_lookback, self.dual_slow,
@@ -70,8 +80,7 @@ class TrendReviewPriceOnly(strategies.Strategy):
             if len(values) < required:
                 output[ident] = strategies.Signal(None, 'warming_up')
                 continue
-            votes = sum(model.generate(context)[ident].status == 'eligible'
-                         for model in self._models)
+            votes = sum(signals[ident].status == 'eligible' for signals in model_signals)
             rsi = analysis_signals.indicators(values)['rsi14']
             current = context.exposures[ident]
 
