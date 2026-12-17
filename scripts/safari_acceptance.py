@@ -214,8 +214,20 @@ def main() -> int:
               if (this.canvas && this.canvas.closest('.chart-panel')) window.__stocklabLabels.push(String(text));
               return result;
             };
-            addEventListener('error', e => window.__stocklabErrors.push(String(e.message || 'error')));
-            addEventListener('unhandledrejection', e => window.__stocklabErrors.push(String(e.reason || 'rejection')));
+            addEventListener('error', e => {
+              // Window-level script exceptions only; ignore resource element load failures.
+              if (e.target !== window) return;
+              window.__stocklabErrors.push({
+                kind: 'error', message: String(e.message || 'error'),
+                filename: String(e.filename || ''), line: Number(e.lineno || 0)
+              });
+            });
+            addEventListener('unhandledrejection', e => {
+              window.__stocklabErrors.push({
+                kind: 'unhandledrejection',
+                reason: String(e.reason && (e.reason.stack || e.reason.message) || e.reason || 'rejection')
+              });
+            });
             window.__stocklabDemoFetches = {done: 0};
             const fetch0 = window.fetch.bind(window);
             window.fetch = (input, ...rest) => {
