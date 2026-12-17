@@ -324,12 +324,13 @@ def render_markdown(report):
         f"- 最终保留期：{holdout['evaluation']['start']} 至 {holdout['evaluation']['end']}（{holdout['evaluation']['sessions']} 个交易日）。",
         f"- 滚动验证：{len(book['walk_forward'])} 折；训练 {report['config']['validation']['train_sessions']} 日，验证 {report['config']['validation']['test_sessions']} 日。",
         f"- 参数选择目标：{report['config']['validation']['objective']}；每折独立空仓、独立初始资金。",
+        "- Sharpe：日净值收益均值 / 样本标准差 × √252，无风险利率按 0 处理。",
         f"- 结果指纹：{report['report_sha256']}",
         '',
         '## 最终独立保留期',
         '',
-        '| 策略 | 选定参数 | 净收益 | 最大回撤 | Sharpe | 累计换手率 | 交易成本（USD） |',
-        '|---|---|---:|---:|---:|---:|---:|',
+        '| 策略 | 选定参数 | 净收益 | 最大回撤 | Sharpe | 累计换手率 | 手续费（USD） | 滑点（USD） | 总成本（USD） |',
+        '|---|---|---:|---:|---:|---:|---:|---:|---:|',
     ]
     if report['input'].get('synthetic'):
         lines.insert(4, '> 测试警告：此报告使用合成价格，仅验证程序机制，不代表 MU 市场表现。')
@@ -345,6 +346,8 @@ def render_markdown(report):
             f"| {_metric(metrics.get('max_drawdown'), D(100), '%')} "
             f"| {_metric(metrics.get('sharpe'))} "
             f"| {_metric(metrics.get('turnover'), D(100), '%')} "
+            f"| {_metric(metrics.get('fees'))} "
+            f"| {_metric(metrics.get('slippage_cost'))} "
             f"| {_metric(metrics.get('trading_cost'))} |"
         )
     lines.extend(['', '## 滚动验证汇总', '',
