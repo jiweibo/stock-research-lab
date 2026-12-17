@@ -17,6 +17,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from safari_download_checks import snapshot_downloads, validate_saved_download
+
 DOWNLOAD_PREFIX = "stocklab-evaluation-"
 EXPECTED_TITLE = "最终样本外累计净收益"
 
@@ -82,42 +84,6 @@ def hover_canvas(driver: Any, canvas: Any, x: float, y: float, action_chains: An
     action_chains.move_to_element_with_offset(
         canvas, round(x - box["width"] / 2), round(y - box["height"] / 2)
     ).perform()
-
-
-def download_snapshot(directory: Path) -> dict[Path, tuple[int, int]]:
-    result = {}
-    for path in directory.glob(f"{DOWNLOAD_PREFIX}*.html"):
-        try:
-            stat = path.stat()
-            result[path.resolve()] = (stat.st_size, stat.st_mtime_ns)
-        except OSError:
-            pass
-    return result
-
-
-def wait_for_download(directory: Path, before: dict[Path, tuple[int, int]], started: float, timeout: int = 30) -> Path:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        candidates = []
-        for path in directory.glob(f"{DOWNLOAD_PREFIX}*.html"):
-            try:
-                stat = path.stat()
-            except OSError:
-                continue
-            old = before.get(path.resolve())
-            if stat.st_size and stat.st_mtime >= started - 2 and (old is None or old != (stat.st_size, stat.st_mtime_ns)):
-                candidates.append(path)
-        if candidates:
-            path = max(candidates, key=lambda item: item.stat().st_mtime_ns)
-            size = path.stat().st_size
-            time.sleep(0.35)
-            if path.exists() and path.stat().st_size == size and size:
-                return path
-        time.sleep(0.25)
-    raise AssertionError(
-        f"No new {DOWNLOAD_PREFIX}*.html appeared in {directory}; check Safari's download location "
-        "or pass --downloads-dir."
-    )
 
 
 def write_report(report: dict[str, Any], path: Path | None) -> tuple[Path, Path]:
@@ -315,23 +281,16 @@ def main() -> int:
         check("Repeated evaluation", "PASS", "Two reloads; one canvas; lazy chart chunk loaded once; no page errors or unhandled rejections.")
 
         current = "HTML download"
-        before = download_snapshot(download_dir)
+        before = snapshot_downloads(download_dir)
         started = time.time()
         # Native download acceptance must preserve production browser timing.
         # Do not wrap anchor.click(), URL.createObjectURL(), or URL.revokeObjectURL().
         export_button = next(b for b in driver.find_elements(By.TAG_NAME, "button") if "导出 HTML" in b.text)
         export_button.click()
         saved = wait_for_download(download_dir, before, started)
-        content = saved.read_bytes()
-        if not content:
-            raise AssertionError(f"Downloaded HTML is empty: {saved.name}")
-        digest = __import__("hashlib").sha256(content).hexdigest()
-        html = content.decode("utf-8", errors="strict")
-        if not re.fullmatch(r"stocklab-evaluation-\\d{4}-\\d{2}-\\d{2}(?: \\(\\d+\\))?\\.html", saved.name):
-            raise AssertionError(f"Unexpected downloaded filename: {saved.name}")
-        if not re.search(r"<!doctype html|<html", html, re.IGNORECASE) or EXPECTED_TITLE not in html or "momentum" not in html:
-            raise AssertionError(f"Saved HTML integrity check failed: {saved.name}")
-        check("HTML download (native)", "PASS", f"Safari saved {saved.name} ({len(content)} bytes; SHA-256 {digest}).")
+        artifact = validate_saved_download(saved, before)
+        check("HTML download (native)", "PASS",
+              f"Safari saved {artifact['filename']} ({artifact['size']} bytes; SHA-256 {artifact['sha256']}).")
 
         current = "Post-export runtime errors"
         errors = driver.execute_script("return window.__stocklabErrors || []")
