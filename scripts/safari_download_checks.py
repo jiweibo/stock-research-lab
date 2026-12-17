@@ -8,7 +8,7 @@ from typing import Any
 
 DOWNLOAD_PREFIX = "stocklab-evaluation-"
 EXPECTED_TITLE = "最终样本外累计净收益"
-FILENAME_RE = re.compile(r"stocklab-evaluation-\\d{4}-\\d{2}-\\d{2}(?: \\(\\d+\\))?\\.html")
+FILENAME_RE = re.compile(r"stocklab-evaluation-\d{4}-\d{2}-\d{2}(?: \(\d+\))?\.html")
 
 
 def file_identity(path: Path) -> tuple[int, int, int, int]:
