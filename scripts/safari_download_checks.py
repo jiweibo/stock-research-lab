@@ -26,6 +26,33 @@ def snapshot_downloads(directory: Path) -> dict[Path, tuple[int, int, int, int]]
     return snapshot
 
 
+def wait_for_download(directory: Path, before: dict[Path, tuple[int, int, int, int]], timeout: int = 30) -> Path:
+    """Wait for a new or replaced matching download and require stable identity."""
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        candidates = []
+        for path in directory.glob(f"{DOWNLOAD_PREFIX}*.html"):
+            try:
+                current = file_identity(path)
+            except OSError:
+                continue
+            if before.get(path.resolve()) != current and current[2] > 0:
+                candidates.append(path)
+        if candidates:
+            path = max(candidates, key=lambda item: item.stat().st_mtime_ns)
+            first = file_identity(path)
+            time.sleep(0.4)
+            try:
+                second = file_identity(path)
+            except OSError:
+                continue
+            if first == second:
+                return path
+        time.sleep(0.25)
+    raise AssertionError(f"No new or replaced {DOWNLOAD_PREFIX}*.html appeared in {directory}; check Safari download location.")
+
 def validate_saved_download(path: Path, before: dict[Path, tuple[int, int, int, int]]) -> dict[str, Any]:
     resolved = path.resolve()
     identity = file_identity(resolved)
