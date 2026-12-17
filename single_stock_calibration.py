@@ -6,6 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import analysis_data as analysis_data
+import analysis_signals
 import backtest
 import market_data
 import portfolio
@@ -54,23 +55,11 @@ class TrendReviewPriceOnly(strategies.Strategy):
         self.rsi_max = _decimal_param(params, 'rsi_max', 1, 100)
         self.reduce_exposure = _decimal_param(params, 'reduce_exposure', 0, 1)
         self._reduced = set()
-
-    @staticmethod
-    def _wilder(values, period):
-        if len(values) < period:
-            return None
-        average = sum(values[:period], ZERO) / period
-        for value in values[period:]:
-            average += (value - average) / period
-        return average
-
-    def _rsi(self, values):
-        changes = [right - left for left, right in zip(values, values[1:])]
-        gains = self._wilder([max(change, ZERO) for change in changes], self.rsi_period)
-        losses = self._wilder([max(-change, ZERO) for change in changes], self.rsi_period)
-        if gains is None or losses is None:
-            return None
-        return D(100) * gains / (gains + losses) if gains + losses else D(50)
+        self._models = (
+            strategies.BUILTINS.create({'name': 'sma', 'params': {'lookback': self.sma_lookback}}),
+            strategies.BUILTINS.create({'name': 'dual_sma', 'params': {'fast': self.dual_fast, 'slow': self.dual_slow}}),
+            strategies.BUILTINS.create({'name': 'momentum', 'params': {'lookback': self.momentum_lookback}}),
+        )
 
     def generate(self, context):
         if context.exposures is None:
@@ -82,15 +71,9 @@ class TrendReviewPriceOnly(strategies.Strategy):
             if len(values) < required:
                 output[ident] = strategies.Signal(None, 'warming_up')
                 continue
-            last = values[-1]
-            sma_ok = last * self.sma_lookback > sum(values[-self.sma_lookback:], ZERO)
-            dual_ok = (
-                sum(values[-self.dual_fast:], ZERO) * self.dual_slow
-                > sum(values[-self.dual_slow:], ZERO) * self.dual_fast
-            )
-            momentum_ok = last > values[-self.momentum_lookback - 1]
-            votes = int(sma_ok) + int(dual_ok) + int(momentum_ok)
-            rsi = self._rsi(values)
+            votes = sum(model.generate(context)[ident].status == 'eligible'
+                         for model in self._models)
+            rsi = analysis_signals.indicators(values)['rsi14']
             current = context.exposures[ident]
 
             if current <= ZERO:
