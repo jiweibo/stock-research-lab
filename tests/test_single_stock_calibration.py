@@ -77,10 +77,10 @@ class TrendReviewPriceRuleTests(unittest.TestCase):
         reduced = self.strategy.generate(context(one_vote, '0.8'))['mu']
         self.assertEqual((reduced.exposure, reduced.status), (D('0.4'), 'reduce_half_once'))
 
-        # Repeated one-vote days do not compound repeated half reductions.
-        held_after_reduction = self.strategy.generate(context(one_vote, '0.4'))['mu']
-        self.assertIsNone(held_after_reduction.exposure)
-        self.assertEqual(held_after_reduction.status, 'hold')
+        # The current scenario contract halves the current exposure on every one-vote decision.
+        reduced_again = self.strategy.generate(context(one_vote, '0.4'))['mu']
+        self.assertEqual((reduced_again.exposure, reduced_again.status),
+                         (D('0.2'), 'reduce_half'))
 
         two_votes = [D(100)] * calibration.COMBINED_HISTORY
         two_votes[-21] = D(100)
