@@ -9,7 +9,6 @@ import json
 import platform
 import shutil
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -131,7 +130,7 @@ def main() -> int:
         "overall": "BLOCKED", "checks": [],
         "limitations": [
             "Only the repository's bundled synthetic demo evaluation is used; no market data, broker account, credential, or order API is accessed.",
-            "The HTML download check validates the Blob, the native Safari download click, and the saved file in the configured local download directory.",
+            "Native download acceptance validates the uninstrumented Safari click and saved artifact; Blob-content inspection is a separate diagnostic run.",
             "This report is specific to the recorded macOS and Safari versions; it does not certify iOS Safari or other Safari versions.",
         ],
     }
@@ -293,7 +292,6 @@ def main() -> int:
 
         current = "HTML download"
         before = snapshot_downloads(download_dir)
-        started = time.time()
         # Native download acceptance must preserve production browser timing.
         # Do not wrap anchor.click(), URL.createObjectURL(), or URL.revokeObjectURL().
         export_button = next(b for b in driver.find_elements(By.TAG_NAME, "button") if "导出 HTML" in b.text)
