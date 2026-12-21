@@ -18,6 +18,15 @@ ledger.
 - Custom Python strategy modules are not loaded through HTTP. Use only strategies already
   registered in the trusted local process; the initial catalog contains built-ins.
 
+## Single-stock research
+
+The new **单股分析** workspace reads a local raw-price series or runs an isolated synthetic example.
+Real series require `python -m pip install -r requirements-calendar.txt`. To enable US provider
+queries, configure `STOCKLAB_AV_KEY` privately and start the local server with
+`STOCKLAB_WEB_QUOTES=1`. Only an explicit online request can contact Alpha Vantage.
+There is no automatic refresh or broker connection. See the
+[single-stock guide](stock-analysis.md) for inputs, thresholds and limitations.
+
 ## Install and run
 
 \`\`\`bash
@@ -62,6 +71,11 @@ FastAPI serves frontend/dist when the build exists.
 
 - GET /api/health — local runtime and safety mode.
 - GET /api/overview — read-only component and local database presence status.
+- POST /api/analysis — single-stock research JSON. Send `{"symbol":"MU"}` for local data or
+  `{"mode":"demo","symbol":"US:DEMO"}` for a synthetic report. Optional fields are `source`,
+  `facts`, `current_weight_pct` and `max_weight_pct`. Online mode requires a loopback host,
+  a matching browser origin, the server switch, and `X-StockLab-Quotes: once`. Custom
+  sources and facts apply only to local data. Tiger Paper files are CLI-only.
 - GET /api/strategies — built-in strategy catalog and parameter metadata.
 - GET /api/demo/inputs — bundled synthetic snapshot and evaluation config.
 - GET /api/demo/evaluation — run the bundled synthetic evaluation.

@@ -2,3 +2,13 @@
 
 .config-editor{display:block;margin:13px 0 0}.config-editor>span{display:block;font-size:10px;color:#b6c4d4;margin-bottom:7px}.config-editor>span small{display:block;color:#71839a;font-size:8px;margin-top:4px}.config-editor textarea{display:block;width:100%;resize:vertical;min-height:190px;border:1px solid #30415a;border-radius:7px;background:#0b1523;color:#b9d5d2;padding:11px;font:10px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;outline:none}.config-editor textarea:focus{border-color:#45a98f;box-shadow:0 0 0 2px rgba(69,169,143,.12)}
 .chart-message { height: 300px; display: grid; place-items: center; color: #a8b5c8; font-size: 13px; }
+
+/* All workspaces remain reachable on a narrow screen. */
+@media(max-width:820px){.sidebar .nav-item:not(.active){display:flex}}
+@media(max-width:560px){
+  .app-shell{display:block}
+  .sidebar{min-height:0;width:100%;height:auto;flex-direction:row;position:static;padding:10px 12px;gap:5px;border-right:0;border-bottom:1px solid #1d293b}
+  .sidebar .brand,.sidebar .nav-spacer,.sidebar-bottom,.topbar .local-pill{display:none}
+  .sidebar .nav-item,.sidebar .nav-item.active{font-size:12px;gap:5px;margin:0;height:36px}
+  .sidebar .nav-item svg{width:15px}.topbar{height:48px}
+}
