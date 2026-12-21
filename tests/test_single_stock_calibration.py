@@ -26,6 +26,18 @@ def context(values, exposure='0'):
     )
 
 
+def weak_vote_streak():
+    # Three consecutive decisions each have exactly one trend vote (SMA, SMA, Dual SMA).
+    tail = [D(value) for value in (
+        100, 98, 95, 95, 97, 96, 94, 94, 93, 94, 94, 97, 95, 94, 94,
+        93, 90, 92, 90, 90, 91, 88, 89, 89, 87, 86, 89, 91, 93, 94, 91,
+    )]
+    return [
+        [D(100)] * (calibration.COMBINED_HISTORY - len(tail[:end + 1])) + tail[:end + 1]
+        for end in (28, 29, 30)
+    ]
+
+
 def weekdays(count):
     result = []
     current = date(2024, 1, 2)
@@ -101,6 +113,51 @@ class TrendReviewPriceRuleTests(unittest.TestCase):
         self.assertIsNone(held.exposure)
         self.assertEqual(held.status, 'hold')
 
+    def test_transition_once_reduces_only_when_entering_one_vote_state(self):
+        strategy = calibration.TrendReviewPriceOnly({
+            **PARAMS, 'reduce_mode': 'transition_once',
+        })
+        values = weak_vote_streak()
+        first = strategy.generate(context(values[0], '0.8'))['mu']
+        second = strategy.generate(context(values[1], '0.4'))['mu']
+        third = strategy.generate(context(values[2], '0.4'))['mu']
+
+        self.assertEqual((first.exposure, first.status),
+                         (D('0.4'), 'reduce_on_weak_signal_entry'))
+        self.assertEqual((second.exposure, second.status), (None, 'hold_weak_signal'))
+        self.assertEqual((third.exposure, third.status), (None, 'hold_weak_signal'))
+
+    def test_fixed_target_is_idempotent_and_never_increases_exposure(self):
+        strategy = calibration.TrendReviewPriceOnly({
+            **PARAMS, 'reduce_mode': 'fixed_target', 'reduce_target_exposure': '0.5',
+        })
+        values = weak_vote_streak()[-1]
+        reduced = strategy.generate(context(values, '0.8'))['mu']
+        at_target = strategy.generate(context(values, '0.5'))['mu']
+        below_target = strategy.generate(context(values, '0.3'))['mu']
+
+        self.assertEqual((reduced.exposure, reduced.status),
+                         (D('0.5'), 'reduce_to_fixed_target'))
+        self.assertEqual((at_target.exposure, at_target.status),
+                         (None, 'hold_at_or_below_fixed_target'))
+        self.assertEqual((below_target.exposure, below_target.status),
+                         (None, 'hold_at_or_below_fixed_target'))
+
+    def test_zero_target_and_unreachable_previous_window(self):
+        strategy = calibration.TrendReviewPriceOnly(dict(
+            PARAMS, reduce_mode='fixed_target', reduce_target_exposure='0'))
+        self.assertEqual(strategy.generate(context(weak_vote_streak()[0], '0.5'))['mu'].exposure, D(0))
+        with self.assertRaisesRegex(ValueError, 'transition_once'):
+            calibration.TrendReviewPriceOnly(dict(PARAMS, reduce_mode='transition_once', sma_lookback=250))
+
+    def test_reduction_mode_and_target_are_validated(self):
+        with self.assertRaisesRegex(ValueError, 'reduce_mode'):
+            calibration.TrendReviewPriceOnly({**PARAMS, 'reduce_mode': 'unknown'})
+        with self.assertRaisesRegex(ValueError, 'reduce_target_exposure'):
+            calibration.TrendReviewPriceOnly({
+                **PARAMS, 'reduce_mode': 'fixed_target', 'reduce_target_exposure': '1.1',
+            })
+
     def test_flat_position_never_opens_on_one_vote_and_requires_exposure_context(self):
         one_vote = [D(100)] * calibration.COMBINED_HISTORY
         one_vote[-21] = D(90)
@@ -155,9 +212,57 @@ class CalibrationIntegrationTests(unittest.TestCase):
             self.assertLess(left['evaluation']['end'], right['evaluation']['start'])
 
         results = book['holdout']['results']
-        expected = {'trend-review-v1-price-only', 'sma', 'dual-sma', 'momentum',
-                    'buy-and-hold', 'benchmark'}
+        expected = {
+            'trend-review-v1-price-only',
+            'trend-review-v1-transition-once',
+            'trend-review-v1-fixed-target',
+            'sma', 'dual-sma', 'momentum', 'buy-and-hold', 'benchmark',
+        }
         self.assertTrue(expected <= results.keys())
+
+        # The evaluated candidate spec is replayed by the same registered strategy class.
+        calendar = snapshot['clocks']['US']['sessions']
+        start = next(i for i, tick in enumerate(calendar) if tick['day'] == holdout_start)
+        weak_days = self.days[435:441]
+        expected_statuses = {
+            'trend-review-v1-price-only': ['reduce_half'] * 6,
+            'trend-review-v1-transition-once': (
+                ['reduce_on_weak_signal_entry'] + ['hold_weak_signal'] * 5
+            ),
+        }
+        candidate_ids = (
+            'trend-review-v1-price-only',
+            'trend-review-v1-transition-once',
+            'trend-review-v1-fixed-target',
+        )
+        for candidate_id in candidate_ids:
+            candidate = next(
+                item for item in report['config']['candidates'] if item['id'] == candidate_id
+            )
+            spec = {'name': candidate['name'], 'params': candidate['params']}
+            self.assertEqual(results[candidate_id]['strategy'], spec)
+            replay = calibration.portfolio.simulate(
+                snapshot, 'US',
+                dict(snapshot['spec']['books']['US'], strategy=spec),
+                registry=calibration.registry(),
+                inputs=calibration.portfolio.load_book(
+                    snapshot, 'US', snapshot['spec']['books']['US']
+                ),
+                start=start, stop=len(calendar),
+            )
+            statuses = {
+                decision['day']: decision['targets']['mu']['status']
+                for decision in replay['decisions']
+            }
+            actual = [statuses[day] for day in weak_days]
+            if candidate_id == 'trend-review-v1-fixed-target':
+                self.assertEqual(actual[0], 'reduce_to_fixed_target')
+                self.assertTrue(set(actual) <= {
+                    'reduce_to_fixed_target', 'hold_at_or_below_fixed_target',
+                })
+            else:
+                self.assertEqual(actual, expected_statuses[candidate_id], candidate_id)
+
         metrics = results['trend-review-v1-price-only']['metrics']
         for field in ('total_return', 'max_drawdown', 'sharpe', 'turnover',
                       'fees', 'slippage_cost', 'trading_cost', 'trading_cost_rate'):
@@ -170,6 +275,8 @@ class CalibrationIntegrationTests(unittest.TestCase):
         self.assertIn('价格规则研究边界', html)
         self.assertIn('MU Single Stock Strategy Calibration V1', markdown)
         self.assertIn('price-only', markdown)
+        self.assertIn('Transition Once', markdown)
+        self.assertIn('Fixed Target', markdown)
         self.assertIn('测试警告', markdown)
         self.assertIn('没有时点财务数据', markdown)
 
