@@ -39,11 +39,23 @@ def decimal_value(value, field: str, *, positive=False, nonnegative=False) -> De
         raise ValueError(f"{field} is not a valid decimal") from None
     if not result.is_finite():
         raise ValueError(f"{field} must be finite")
+    if abs(result.as_tuple().exponent) > 32 or result.copy_abs() > 10**12:
+        raise ValueError(f"{field} exceeds the supported numeric range")
     if positive and result <= 0:
         raise ValueError(f"{field} must be positive")
     if nonnegative and result < 0:
         raise ValueError(f"{field} must be non-negative")
     return result
+
+
+def raw_close(value, field):
+    price = decimal_value(value, field, positive=True)
+    text = format(price, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    if not re.fullmatch(r"[0-9]{1,12}(?:[.][0-9]{1,12})?", text):
+        raise ValueError(f"{field} exceeds the frozen snapshot precision")
+    return price
 
 
 def iso_date(value, field="date") -> str:
@@ -122,7 +134,7 @@ def tiingo_request(start: str, end: str, token: str, *, opener=None):
     if len(payload) > 8_000_000:
         raise ValueError("Tiingo response exceeded 8 MB; no output was written")
     try:
-        records = json.loads(payload.decode("utf-8"))
+        records = json.loads(payload.decode("utf-8"), parse_float=Decimal)
     except (UnicodeError, json.JSONDecodeError):
         raise ValueError("Tiingo returned invalid JSON; no output was written") from None
     if not isinstance(records, list):
@@ -147,7 +159,7 @@ def normalize_records(records, sessions):
             raise ValueError(f"Tiingo returned an unexpected/non-session date: {day}")
         if day in by_day:
             raise ValueError(f"Tiingo returned duplicate session: {day}")
-        close = decimal_value(record["close"], f"{day}.close", positive=True)
+        close = raw_close(record["close"], f"{day}.close")
         # Parse adjusted close only as a quality check; it is never written to the CSV.
         decimal_value(record["adjClose"], f"{day}.adjClose", positive=True)
         dividend = decimal_value(record["divCash"], f"{day}.divCash", nonnegative=True)
@@ -275,7 +287,7 @@ def read_csv(path: Path):
             if row["symbol"] != SYMBOL or row["currency"] != CURRENCY:
                 raise ValueError(f"CSV line {line} must use {SYMBOL} and {CURRENCY}")
             day = iso_date(row["date"], f"CSV line {line} date")
-            close = decimal_value(row["close"], f"CSV line {line} close", positive=True)
+            close = raw_close(row["close"], f"CSV line {line} close")
             rows.append({"symbol": SYMBOL, "date": day, "close": format(close, "f"), "currency": CURRENCY})
     days = [row["date"] for row in rows]
     if days != sorted(days) or len(days) != len(set(days)):
@@ -291,6 +303,8 @@ def read_action_reference(path: Path):
             raise ValueError(f"Action reference header must be exactly: {','.join(ACTION_FIELDS)}")
         result = {}
         for line, row in enumerate(reader, start=2):
+            if None in row or any(row.get(field) in (None, "") for field in ACTION_FIELDS):
+                raise ValueError(f"Action reference line {line} has missing/extra columns")
             day = iso_date(row["date"], f"action reference line {line} date")
             if day in result:
                 raise ValueError(f"Duplicate action reference date: {day}")
@@ -302,10 +316,12 @@ def read_action_reference(path: Path):
 
 
 def validate(args):
+    csv_digest = sha256_file(args.csv)
     rows = read_csv(args.csv)
     manifest_path = args.manifest or args.csv.with_suffix(args.csv.suffix + ".manifest.json")
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest_bytes = manifest_path.read_bytes()
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"Cannot read manifest: {type(exc).__name__}") from None
     if not isinstance(manifest, dict):
@@ -318,7 +334,7 @@ def validate(args):
         raise ValueError("Manifest does not attest to Tiingo raw close semantics")
     if manifest.get("adjusted_price_field_not_used") != "adjClose":
         raise ValueError("Manifest does not record adjusted-close exclusion")
-    if manifest.get("csv_sha256") != sha256_file(args.csv):
+    if manifest.get("csv_sha256") != csv_digest or sha256_file(args.csv) != csv_digest:
         raise ValueError("CSV SHA-256 does not match manifest")
     if not 1 <= args.min_sessions <= 3500:
         raise ValueError("--min-sessions must be between 1 and 3500")
@@ -354,7 +370,9 @@ def validate(args):
         old = Decimal(previous["close"])
         new = Decimal(current["close"])
         change = abs(new / old - 1)
-        if change >= Decimal("0.35") and current["date"] not in actions:
+        # A small cash distribution does not explain an arbitrary price gap.
+        # The downstream raw-close loader rejects every jump at this threshold.
+        if change >= Decimal("0.35") and actions.get(current["date"], (0, 1))[1] == 1:
             unexplained_jumps.append(current["date"])
     if unexplained_jumps:
         raise ValueError(f"Unexplained >=35% raw-price jumps; check missing splits/actions: {unexplained_jumps[:8]}")
@@ -368,8 +386,12 @@ def validate(args):
             "apply split-driven share-quantity changes; do not import/calibrate until that support exists."
         )
     crosscheck = "not_performed"
+    reference_digest = None
     if args.actions_reference:
+        reference_digest = sha256_file(args.actions_reference)
         reference = read_action_reference(args.actions_reference)
+        if reference_digest != sha256_file(args.actions_reference):
+            raise ValueError("Action reference changed during validation")
         if reference != actions:
             missing = sorted(set(reference) - set(actions))
             extra = sorted(set(actions) - set(reference))
@@ -377,6 +399,8 @@ def validate(args):
             raise ValueError(f"Corporate-action cross-check mismatch; missing={missing[:8]}, extra={extra[:8]}, changed={changed[:8]}")
         crosscheck = "passed"
     warnings = []
+    if len(rows) < DEFAULT_MIN_SESSIONS:
+        warnings.append("Short diagnostic window; calibration admission requires at least 756 sessions.")
     if crosscheck != "passed":
         warnings.append("Tiingo action fields are present, but an independent corporate-action reference was not supplied.")
     if len(rows) >= 500 and dividend_count < 6:
@@ -384,7 +408,7 @@ def validate(args):
             f"Only {dividend_count} dividend events were found in a {len(rows)}-session sample; "
             "cross-check the action feed against an independent source."
         )
-    status = "PASS" if crosscheck == "passed" and not warnings else "PASS_WITH_LIMITATION"
+    status = "PASS" if crosscheck == "passed" and not warnings else "BLOCKED"
     report = {
         "status": status,
         "symbol": SYMBOL,
@@ -394,7 +418,11 @@ def validate(args):
         "calendar": calendar,
         "currency": CURRENCY,
         "price_basis": "raw_as_traded close",
-        "csv_sha256": sha256_file(args.csv),
+        "csv_sha256": csv_digest,
+        "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "actions_reference_sha256": reference_digest,
+        "provider": manifest["provider"],
+        "executable": False,
         "dividend_events": dividend_count,
         "split_events": split_count,
         "corporate_action_independent_crosscheck": crosscheck,
@@ -427,7 +455,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         result = args.func(args)
-        return 0 if result in (None, "PASS", "PASS_WITH_LIMITATION") else 1
+        return 0 if result in (None, "PASS") else 2
     except (ValueError, OSError, csv.Error, FileExistsError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

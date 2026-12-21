@@ -1,4 +1,6 @@
-import csv
+import contextlib
+import io
+from datetime import date, timedelta
 import hashlib
 import json
 import tempfile
@@ -78,21 +80,67 @@ class DatasetValidationTests(unittest.TestCase):
         self.temp.cleanup()
 
     @patch.object(mu, "expected_sessions_between")
-    def test_pass_with_limitation_without_independent_action_reference(self, calendar):
+    def test_block_without_independent_action_reference(self, calendar):
         calendar.return_value = (self.sessions, "test calendar")
         args = Namespace(csv=self.csv_path, manifest=self.manifest_path, min_sessions=10,
                          actions_reference=None)
         status = mu.validate(args)
-        self.assertEqual(status, "PASS_WITH_LIMITATION")
+        self.assertEqual(status, "BLOCKED")
+        self.assertEqual(mu.main(["validate", "--csv", str(self.csv_path), "--min-sessions", "10"]), 2)
 
     @patch.object(mu, "expected_sessions_between")
-    def test_independent_action_reference_can_pass(self, calendar):
+    def test_short_diagnostic_sample_cannot_pass(self, calendar):
         calendar.return_value = (self.sessions, "test calendar")
         ref = self.root / "actions.csv"
         ref.write_text("date,dividend,split_factor\n" + f"{self.sessions[4]},0.115,1\n", encoding="utf-8")
         args = Namespace(csv=self.csv_path, manifest=self.manifest_path, min_sessions=10,
                          actions_reference=ref)
-        self.assertEqual(mu.validate(args), "PASS")
+        self.assertEqual(mu.validate(args), "BLOCKED")
+
+    @patch.object(mu, "expected_sessions_between")
+    def test_synthetic_full_window_requires_independent_actions(self, calendar):
+        days = [(date(2020, 1, 1) + timedelta(days=i)).isoformat() for i in range(756)]
+        calendar.return_value = (days, "synthetic calendar")
+        rows = [dict(symbol="US:MU", date=day, close="100", currency="USD") for day in days]
+        self.csv_path.write_text(mu.render_csv(rows), encoding="utf-8")
+        manifest = json.loads(self.manifest_path.read_text())
+        events = [dict(date=d, dividend="0.1", split_factor="1") for d in days[60::63]]
+        manifest.update(actual_sessions=756, start_date=days[0], end_date=days[-1],
+                        csv_sha256=mu.sha256_file(self.csv_path), actions=events,
+                        dividend_event_count=len(events))
+        self.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        argv = ["validate", "--csv", str(self.csv_path)]
+        ref = self.root / "events.csv"
+        ref.write_text("date,dividend,split_factor\n" +
+                       "".join(f"{r['date']},0.1,1\n" for r in events), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mu.main(argv), 2)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(mu.main(argv + ["--actions-reference", str(ref)]), 0)
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(report["actions_reference_sha256"], mu.sha256_file(ref))
+        self.assertFalse(report["executable"])
+
+    @patch.object(mu, "expected_sessions_between")
+    def test_dividend_does_not_explain_a_large_jump(self, calendar):
+        calendar.return_value = (self.sessions, "test calendar")
+        rows = mu.read_csv(self.csv_path)
+        for row in rows[4:]:
+            row["close"] = "160"
+        self.csv_path.write_text(mu.render_csv(rows), encoding="utf-8")
+        manifest = json.loads(self.manifest_path.read_text())
+        manifest["csv_sha256"] = mu.sha256_file(self.csv_path)
+        self.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "35%"):
+            mu.validate(Namespace(csv=self.csv_path, manifest=self.manifest_path,
+                                  min_sessions=10, actions_reference=None))
+
+    def test_price_precision_must_fit_calibration(self):
+        for value in ("0.0000000000001", "1e1000", "999999999999.0000000000001"):
+            with self.assertRaises(ValueError):
+                mu.raw_close(value, "close")
 
     @patch.object(mu, "expected_sessions_between")
     def test_rejects_session_gap_and_action_mismatch(self, calendar):
