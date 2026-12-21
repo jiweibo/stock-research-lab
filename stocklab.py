@@ -1,4 +1,4 @@
-"""Local stock research and paper ledger. No brokerage integration."""
+"""Local stock research and paper ledger. Explicit paper observations only."""
 import argparse
 import csv
 import re

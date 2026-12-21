@@ -90,10 +90,14 @@ def analyze(db, symbol, *, mode='local', source=None, facts=None,
     prices, days = window.closes, window.days
     position_source = 'manual' if current is not None else None
     if tiger_paper is not None:
-        from tiger_paper import weight_from_file
-        current = weight_from_file(tiger_paper, symbol, days[-1])
-        position_source = 'tiger_paper_file'
-        window.warnings.append('仓位来自本地老虎模拟文件，仅完成字段校验，未验证账户或券商数据')
+        from tiger_paper import research_weight
+        current, position_source = research_weight(
+            tiger_paper, symbol, days[-1], prices[-1], now,
+            synthetic=mode == 'demo' or source == 'synthetic')
+        if position_source == 'tiger_paper_observation':
+            window.warnings.append('老虎模拟资产与持仓为分次查询，仓位仅供估算，文件不能证明账户身份或采样同步')
+        else:
+            window.warnings.append('仓位来自本地老虎模拟文件，仅完成字段校验，未验证账户或券商数据')
     financials = data.fundamentals(facts, symbol, today, days[-1], prices[-1])
     metrics = signals.indicators(prices, window.highs, window.lows)
     history = signals.signals(symbol, days, prices)
@@ -139,7 +143,7 @@ def add_parser(commands):
     p.add_argument('--source')
     p.add_argument('--facts', type=Path, help='当前基本面 JSON，仅限本地缓存模式')
     position = p.add_mutually_exclusive_group()
-    position.add_argument('--tiger-paper', type=Path, help='本地标准化的老虎模拟收盘快照，仅限离线')
+    position.add_argument('--tiger-paper', type=Path, help='本地老虎模拟仓位或只读采集文件，仅限离线')
     position.add_argument('--weight', help='当前持仓占组合的百分比，空仓填 0')
     p.add_argument('--cap', help='研究场景的单股仓位上限百分比')
     p.add_argument('--scope', choices=('full_review', 'price_only'), default='full_review')
@@ -177,6 +181,7 @@ def main(args):
         print(f"{name}  {signal['previous']} → {signal['status']}")
     print(f"空仓 {decision['flat']} · 已持有 {decision['held']}（{decision['held_reason']}）")
     if decision['selected']:
+        print(f"当前仓位 {decision['current_weight_pct']}%")
         target = decision['target_weight_pct']
         print(f"所选场景 {decision['selected']} · 研究目标仓位 " + ('未设定' if target is None else f'{target}%'))
     for line in decision['entry_blockers'] + result['warnings']:
