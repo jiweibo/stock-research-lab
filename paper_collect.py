@@ -1,4 +1,4 @@
-"""One-shot IBKR Paper observation. Completion markers do not certify coverage."""
+"""One-shot paper account observations. Completion markers do not certify coverage."""
 import json
 from collections import defaultdict
 from decimal import Decimal
@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import oms
 import paper_revisions
+import tiger_observation
 from paper_observe import CHANNELS, SOURCE, perm_id, read_input, side, symbol
 
 FORMAT = "stocklab-ibkr-observation-v1"
@@ -225,6 +226,7 @@ def unpack(bundle):
 def add_parser(commands):
     root = commands.add_parser("paper-collect", help="采集或转换券商模拟盘观察记录，不操作订单")
     sub = root.add_subparsers(dest="collect_cmd", required=True)
+    tiger_observation.add_parser(sub)
     p = sub.add_parser("replay", help="离线重放模拟/已保存的规范化回调")
     p.add_argument("tape", type=Path)
     emgm = sub.add_parser("emgm-file", help="从本地东财掘金仿真 SDK 查询记录生成观察文件")
@@ -239,6 +241,8 @@ def add_parser(commands):
 
 
 def main(args):
+    if args.collect_cmd == "tiger":
+        return tiger_observation.main(args)
     if args.collect_cmd == "replay":
         data, digest = read_input(args.tape)
         report = normalize(data)

@@ -265,6 +265,9 @@ def read_input(path, *, parse_float=None):
 def add_parser(commands):
     root = commands.add_parser("paper-observe", help="从本地文件只读比对券商模拟账户记录")
     cmds = root.add_subparsers(dest="observe_cmd", required=True)
+    tiger = cmds.add_parser("tiger", allow_abbrev=False, help="离线检查老虎模拟采集文件，默认隐藏金额")
+    tiger.add_argument("capture", type=Path)
+    tiger.add_argument("--show-amounts", action="store_true", help="在本机显示资产和持仓明细")
     for name, help_text in (("ibkr", "比对 IBKR 归一化文件和本地 OMS 日志"),
                             ("emgm", "比对东财掘金仿真归一化文件和 A 股 OMS 日志")):
         p = cmds.add_parser(name, help=help_text)
@@ -279,6 +282,9 @@ def add_parser(commands):
 
 
 def main(args):
+    if args.observe_cmd == "tiger":
+        from tiger_paper import review
+        return review(args.capture, args.show_amounts)
     if args.observe_cmd == "emgm-check":
         import paper_emgm_check
         return paper_emgm_check.main(args)
