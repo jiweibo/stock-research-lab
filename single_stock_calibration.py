@@ -26,7 +26,7 @@ DEFAULT_LOOKBACK = 756
 
 
 def _decimal_param(params, name, low, high):
-    value = D(pit.number(params[name]))
+    value = D(pit.number(params[name], signed=True))
     if not D(str(low)) <= value <= D(str(high)):
         raise ValueError(f"{name} 超出允许范围")
     return value
@@ -73,6 +73,8 @@ class TrendReviewPriceOnly(strategies.Strategy):
             strategies.BUILTINS.create({'name': 'momentum', 'params': {'lookback': self.momentum_lookback}}),
         )
         self._vote_history_length = max(model.history_length for model in self._models)
+        if self.reduce_mode == 'transition_once' and self._vote_history_length >= self.history_length:
+            raise ValueError('transition_once 需要额外一日历史以确认前一日状态')
 
     def _votes(self, ident, values, context):
         """Use the canonical registered price strategies for one historical decision."""
@@ -100,7 +102,7 @@ class TrendReviewPriceOnly(strategies.Strategy):
                 continue
 
             votes = self._votes(ident, values, context)
-            rsi = analysis_signals.indicators(values)['rsi14']
+            rsi = analysis_signals.wilder_rsi(values[-self.history_length:], self.rsi_period)
             current = context.exposures[ident]
 
             if current <= ZERO:
@@ -492,6 +494,9 @@ def run(args, *, now=None):
     source = pit.token(args.source or market_data.DEFAULT_SOURCE['US'])
     if source == 'synthetic':
         raise ValueError('MU 校准禁止使用合成行情；请导入真实的多年度未复权日线')
+    if not (2 <= args.train_sessions <= 1000 and 2 <= args.test_sessions <= 250
+            and 2 <= args.holdout_sessions <= 1000 and 2 <= args.lookback_sessions <= 3500):
+        raise ValueError('校准窗口参数超出允许范围')
     minimum = (COMBINED_HISTORY - 1) + args.train_sessions + args.test_sessions + args.holdout_sessions + args.test_sessions
     requested = max(args.lookback_sessions, minimum)
     window, calendar = _load_mu(args.db, source, requested, now=now)
@@ -500,7 +505,7 @@ def run(args, *, now=None):
             f'MU 历史日线只有 {len(window.days)} 个交易日，至少需要 {minimum} 个；'
             '请导入不少于约三年的未复权日线 CSV，不要用合成数据代替真实 MU'
         )
-    holdout_start = args.holdout_start or window.days[-args.holdout_sessions]
+    holdout_start = args.holdout_start
     snap, report = calibrate_prices(
         symbol, window.days, window.closes, source,
         train_sessions=args.train_sessions, test_sessions=args.test_sessions,
@@ -514,9 +519,9 @@ def run(args, *, now=None):
     paths = [Path(args.snapshot_output), Path(args.output), Path(args.report), Path(args.html_report)]
     resolved = [path.expanduser().resolve() for path in paths]
     if len(set(resolved)) != len(resolved):
-        raise ValueError('快照、JSON 和 Markdown 输出路径必须互不相同')
+        raise ValueError('快照、JSON、Markdown 和 HTML 输出路径必须互不相同')
     if any(path.exists() for path in resolved):
-        raise FileExistsError('输出文件已存在；为防止覆盖，请选择三个新路径')
+        raise FileExistsError('输出文件已存在；为防止覆盖，请选择四个新路径')
     backtest.atomic_export(paths[0], snap)
     backtest.atomic_export(paths[1], report)
     backtest.atomic_write(paths[2], lambda file: file.write(render_markdown(report)))

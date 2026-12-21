@@ -63,6 +63,17 @@ class TrendReviewPriceRuleTests(unittest.TestCase):
     def setUp(self):
         self.strategy = calibration.TrendReviewPriceOnly(PARAMS)
 
+    def test_period_changes_the_gate_and_short_windows_work(self):
+        params = dict(PARAMS, sma_lookback=4, dual_fast=2, dual_slow=4,
+                      momentum_lookback=3, rsi_max='75', reduce_exposure='0')
+        def check(period, values):
+            strategy = calibration.TrendReviewPriceOnly(dict(params, rsi_period=period))
+            return strategy.generate(context(list(map(D, values))))['mu'].status
+        self.assertEqual(check(2, [10, 11, 12, 13]), 'wait_price_rules')
+        prices = [100, 90, 100, 90, 100, 90, 100, 90, 100, 90, 100, 101, 102, 103, 104]
+        self.assertEqual(check(2, prices), 'wait_price_rules')
+        self.assertEqual(check(14, prices), 'buy_price_rules_only')
+
     def test_flat_entry_requires_three_votes_and_rsi_gate(self):
         rising_with_pullbacks = [
             D(100) + D(i) / 50 + (D('0.2') if i % 2 else D(0))
@@ -131,6 +142,13 @@ class TrendReviewPriceRuleTests(unittest.TestCase):
                          (None, 'hold_at_or_below_fixed_target'))
         self.assertEqual((below_target.exposure, below_target.status),
                          (None, 'hold_at_or_below_fixed_target'))
+
+    def test_zero_target_and_unreachable_previous_window(self):
+        strategy = calibration.TrendReviewPriceOnly(dict(
+            PARAMS, reduce_mode='fixed_target', reduce_target_exposure='0'))
+        self.assertEqual(strategy.generate(context(weak_vote_streak()[0], '0.5'))['mu'].exposure, D(0))
+        with self.assertRaisesRegex(ValueError, 'transition_once'):
+            calibration.TrendReviewPriceOnly(dict(PARAMS, reduce_mode='transition_once', sma_lookback=250))
 
     def test_reduction_mode_and_target_are_validated(self):
         with self.assertRaisesRegex(ValueError, 'reduce_mode'):

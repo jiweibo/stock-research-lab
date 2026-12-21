@@ -47,11 +47,17 @@ def ranges(closes, highs, lows):
     return atr[-1], adx[-1] if adx else None
 
 
+def wilder_rsi(closes, period=14):
+    if type(period) is not int or period < 2 or len(closes) <= period:
+        raise ValueError('RSI 需要有效周期和至少周期加一条收盘价')
+    changes = [b - a for a, b in zip(closes, closes[1:])]
+    gains, losses = (smooth([max(sign * dx, D(0)) for dx in changes], period, wilder=True)[-1]
+                     for sign in (1, -1))
+    return 100 * gains / (gains + losses) if gains + losses else D(50)
+
+
 def indicators(closes, highs=None, lows=None):
     """All percentage fields are in percentage points. Requires 21 completed bars."""
-    changes = [b - a for a, b in zip(closes, closes[1:])]
-    gains, losses = (smooth([max(sign * dx, D(0)) for dx in changes], 14, wilder=True)[-1]
-                     for sign in (1, -1))
     fast, slow = smooth(closes, 12), smooth(closes, 26)
     macd = [a - b for a, b in zip(fast[14:], slow)]
     signal = smooth(macd, 9)
@@ -66,7 +72,7 @@ def indicators(closes, highs=None, lows=None):
     return dict(
         ma5=average(closes[-5:]), ma20=ma20, bias_pct=100 * (closes[-1] / ma20 - 1),
         momentum_pct=100 * (closes[-1] / closes[-21] - 1),
-        rsi14=100 * gains / (gains + losses) if gains + losses else D(50),
+        rsi14=wilder_rsi(closes),
         macd=macd[-1] if macd else None, macd_signal=signal[-1] if signal else None,
         macd_histogram=macd[-1] - signal[-1] if signal else None, atr14=atr, adx14=adx,
         volatility_pct=100 * stdev(returns) * D(252).sqrt(), max_drawdown_pct=100 * drawdown,
