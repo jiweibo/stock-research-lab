@@ -15,7 +15,9 @@ type Report = {
     earnings_date: string | null; period_end: string | null; observed_on: string | null;
   };
   facts_source: string | null;
+  policy: { version: string; scope: string; config: { reduce_mode: string; rsi_period: number; rsi_max: string } };
   decision: {
+    rsi: number;
     flat: string; held: string; eligible_count: number; entry_blockers: string[]; held_reason: string;
     selected: string | null; target_weight_pct: Value; current_weight_pct: Value; max_weight_pct: Value;
   };
@@ -29,6 +31,9 @@ type Report = {
 
 const title: Record<string, string> = {
   sma: "收盘价 > MA20", dual_sma: "MA5 > MA20", momentum: "20 日动量 > 0", buy_and_hold: "买入持有",
+};
+const modes: Record<string, string> = {
+  legacy_half: "每次按比例减仓", transition_once: "进入一票时减仓一次", fixed_target: "固定目标上限",
 };
 const action: Record<string, string> = { BUY: "买入候选", WAIT: "观望", HOLD: "持有", REDUCE: "减仓", SELL: "退出" };
 const label = (s: string) => s === "eligible" ? "满足" : s === "warming_up" ? "预热" : "未满足";
@@ -105,6 +110,7 @@ function Results({ report: r, raw }: {report: Report; raw: string}) {
       </section>
       <section className="panel stock-summary">
         <div className="panel-heading"><h3>仓位情景</h3><span>{d.eligible_count} / 3 项趋势条件满足</span></div>
+        <p>{r.policy.scope === "price_only" ? "仅价格 · 不含财务筛选" : "价格与基本面复核"} · {modes[r.policy.config.reduce_mode]}</p>
         <div className="stock-actions">{[[d.flat,"空仓"],[d.held,"已持有"]].map(([code,scenario]) =>
           <div key={scenario} className={d.selected === code ? "chosen" : ""}>
             <small>{scenario}</small><strong className={"act-" + code}>{action[code]}</strong><span>{code}</span>
@@ -113,7 +119,7 @@ function Results({ report: r, raw }: {report: Report; raw: string}) {
         <p>持仓判断依据为{d.held_reason}。</p>
         <b>{d.entry_blockers.length ? "暂缓新开仓的原因" : "通过开仓筛选，仍需人工复核"}</b>
         <ul>{d.entry_blockers.map(x => <li key={x}>{x}</li>)}</ul>
-        <details><summary>查看情景规则</summary><p>三项价格信号相关，不代表胜率。空仓需全部满足，且通过盈利、估值、财报日和 RSI 筛选。持仓有两项及以上满足时保留，一项满足时减半，均不满足时退出。仓位受输入上限约束。情景仅供研究。</p></details>
+        <details><summary>查看情景规则</summary><p>空仓需三票且 RSI 低于 {r.policy.config.rsi_max}。{r.policy.scope === "full_review" && "还需通过盈利、估值和财报日筛选。"}持仓两票及以上保留，一票按所选规则处理，零票退出。仓位受上限约束。情景仅供研究。</p></details>
       </section>
     </div>
     <div className="stock-pair">
@@ -122,7 +128,7 @@ function Results({ report: r, raw }: {report: Report; raw: string}) {
           {Object.entries(r.signals).map(([name,s]) => <div key={name}><b>{title[name]}</b>
             <span>{label(s.previous)}</span><span className={s.status === "eligible" ? "positive" : "negative"}>{label(s.status)}</span></div>)}
         </div>
-        <Metrics items={[["20 日动量",pct(m.momentum_pct)],["MA20 乖离",pct(m.bias_pct)],["RSI 14",fmt(m.rsi14)],
+        <Metrics items={[["20 日动量",pct(m.momentum_pct)],["MA20 乖离",pct(m.bias_pct)],["RSI " + r.policy.config.rsi_period,fmt(d.rsi)],
           ["MACD / 信号线",fmt(m.macd) + " / " + fmt(m.macd_signal)],["ADX 14",fmt(m.adx14)],["ATR 14",fmt(m.atr14)],
           ["20 日年化波动",pct(m.volatility_pct)],["区间最大回撤",pct(m.max_drawdown_pct)]]}/>
       </section>
@@ -148,7 +154,7 @@ function Results({ report: r, raw }: {report: Report; raw: string}) {
         <p>按下一交易日收盘模拟。仅回放价格规则，不使用当前财报或仓位。未计公司行动，未做样本外验证。</p>
       </> : <p>至少 22 个交易日才能进行回放。</p>}
     </section>
-    <section className="stock-notes"><strong>数据范围</strong> · {r.calendar} · 评估日 {r.review_day} · 指纹 {r.report_sha256.slice(0,12)}
+    <section className="stock-notes"><strong>数据范围</strong> · {r.calendar} · {r.policy.version} · 评估日 {r.review_day} · 指纹 {r.report_sha256.slice(0,12)}
       {r.warnings.map(w => <p key={w}>{w}</p>)}
       <p>本页没有下单功能。请核实拆股、分红、重大公告与最新价格，历史收益不能预测未来。</p>
     </section>
@@ -161,6 +167,12 @@ export default function StockAnalysis({onlineEnabled}: {onlineEnabled: boolean})
   const [online, setOnline] = useState(false);
   const [weight, setWeight] = useState("");
   const [cap, setCap] = useState("");
+  const [scope, setScope] = useState("full_review");
+  const [reduceMode, setReduceMode] = useState("legacy_half");
+  const [factor, setFactor] = useState("0.5");
+  const [target, setTarget] = useState("0.5");
+  const [period, setPeriod] = useState("14");
+  const [threshold, setThreshold] = useState("75");
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<{report: Report; raw: string} | null>(null);
   const [error, setError] = useState("");
@@ -176,6 +188,9 @@ export default function StockAnalysis({onlineEnabled}: {onlineEnabled: boolean})
       const response = await fetch("/api/analysis", { method:"POST", headers,
         body:JSON.stringify({mode, symbol:demo ? "US:DEMO" : symbol,
           source:mode === "local" ? source.trim() || null : null,
+          scope, reduce_mode:reduceMode, rsi_period:Number(period), rsi_max:threshold,
+          reduce_exposure:reduceMode === "fixed_target" ? "0.5" : factor,
+          reduce_target_exposure:reduceMode === "fixed_target" ? target : "0.5",
           current_weight_pct:weight || null, max_weight_pct:cap || null,
           facts:mode === "local" && file ? JSON.parse(await file.text()) : null}) });
       // Keep the exact JSON for export. Re-serializing 1.0 as 1 changes the report fingerprint.
@@ -200,6 +215,23 @@ export default function StockAnalysis({onlineEnabled}: {onlineEnabled: boolean})
         <label>仓位上限 %<input type="number" min="0" max="100" step=".0001" placeholder="可选" value={cap} onChange={e => setCap(e.target.value)}/></label>
         <button type="submit" className="primary-button"><Search size={15}/>{busy ? "分析中…" : online ? "联网分析" : "分析本地行情"}<ArrowRight size={15}/></button>
       </fieldset>
+      <details className="stock-policy">
+        <summary>策略设置 · {scope === "full_review" ? "价格与基本面" : "仅价格"} · {modes[reduceMode]}</summary>
+        <fieldset disabled={busy}>
+          <label>筛选范围<select value={scope} onChange={e => setScope(e.target.value)}>
+            <option value="full_review">价格与基本面</option><option value="price_only">仅价格</option>
+          </select></label>
+          <label>一票减仓规则<select value={reduceMode} onChange={e => setReduceMode(e.target.value)}>
+            {Object.entries(modes).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
+          </select></label>
+          {reduceMode === "fixed_target"
+            ? <label>固定目标比例（0–1）<input type="number" min="0" max="1" step="any" required value={target} onChange={e => setTarget(e.target.value)}/></label>
+            : <label>减仓后保留比例（0–1）<input type="number" min="0" max="1" step="any" required value={factor} onChange={e => setFactor(e.target.value)}/></label>}
+          <label>RSI 周期<input type="number" min="2" max="249" required value={period} onChange={e => setPeriod(e.target.value)}/></label>
+          <label>RSI 开仓阈值<input type="number" min="1" max="100" step="any" required value={threshold} onChange={e => setThreshold(e.target.value)}/></label>
+        </fieldset>
+        <p>比例 0.5 表示 50%。仅价格模式跳过财务筛选，适用于和历史校准结果对照。</p>
+      </details>
       <div className="stock-mode">
         {onlineEnabled ? <label><input type="checkbox" checked={online} disabled={busy} onChange={e => {setFile(null);setOnline(e.target.checked);}}/>美股联网查询</label>
           : <span><Database size={14}/>只读本地日线</span>}

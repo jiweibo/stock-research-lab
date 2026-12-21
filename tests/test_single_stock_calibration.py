@@ -201,6 +201,12 @@ class CalibrationIntegrationTests(unittest.TestCase):
         self.assertEqual(snapshot['snapshot_sha256'], repeated_snapshot['snapshot_sha256'])
         self.assertEqual(report['report_sha256'], repeated['report_sha256'])
         self.assertTrue(report['input']['synthetic'])
+        self.assertEqual(len(report['policies']), 3)
+        engine = report['evaluation']['engine']
+        self.assertEqual(engine['policies']['trend_review_price_only']['scope'], 'price_only')
+        for meta in report['policies'].values():
+            self.assertEqual(meta['config_sha256'], pit.fingerprint(meta['config']))
+            self.assertEqual(meta['source_sha256']['trend_policy.py'], engine['source_sha256']['trend_policy.py'])
         self.assertEqual(snapshot['dataset']['facts'], [])
         self.assertEqual(snapshot['dataset']['actions'], [])
 

@@ -66,3 +66,20 @@ test("online quote request needs explicit selection, no implicit refresh or retr
   expect(requests[0].headers()["x-stocklab-quotes"]).toBe("once");
   expect(requests[0].postDataJSON()).toMatchObject({symbol:"MU",mode:"online",facts:null});
 });
+
+test("policy controls and report use the same price-only configuration", async ({page}) => {
+  await page.goto("/");
+  await button(page, "单股分析").click();
+  await page.locator(".stock-policy summary").click();
+  await page.getByLabel("筛选范围").selectOption("price_only");
+  await page.getByLabel("一票减仓规则").selectOption("fixed_target");
+  await page.getByLabel("固定目标比例").fill("0.1");
+  await page.getByLabel("RSI 周期").fill("7");
+  const response = page.waitForResponse(r => r.url().endsWith("/api/analysis"));
+  await button(page,"查看合成示例").click();
+  expect((await (await response).json()).policy.config).toMatchObject({
+    scope:"price_only", reduce_mode:"fixed_target", reduce_target_exposure:"0.1", rsi_period:7
+  });
+  await expect(page.locator(".stock-summary")).toContainText("仅价格 · 不含财务筛选");
+  await expect(page.locator(".stock-metrics").first()).toContainText("RSI 7");
+});
