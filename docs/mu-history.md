@@ -58,22 +58,6 @@ Example invocation (the file must contain real, independently sourced events; do
 
 Only a full PASS exits with code 0 for validate. Missing independent evidence, fewer than 756 sessions even with a reduced diagnostic minimum, or remaining warnings give BLOCKED and exit 2. Invalid inputs exit 1. A dividend cannot exempt a 35% raw-price gap. The validation report includes CSV, manifest and reference hashes. Verify the reference provenance separately as the tool can compare events but cannot certify who provided them. MU has a recurring quarterly cash dividend history, so a long sample with very few dividend events is also flagged for review. The validator does not infer missing actions from price drops or assume that a zero event count proves no corporate action occurred.
 
-### Import and calibrate
+### Formal admission and calibration
 
-Only after a full PASS on the exact files being imported. Direct import and calibration commands do not enforce this gate automatically.
-
-    python3 stocklab.py import-csv data/import/mu-raw-daily.csv \
-      --source mu-tiingo-eod --basis raw
-
-    python3 stocklab.py calibrate MU \
-      --source mu-tiingo-eod \
-      --train-sessions 126 \
-      --test-sessions 21 \
-      --holdout-sessions 126 \
-      --objective sharpe \
-      --snapshot-output reports/mu-calibration.snapshot.json \
-      --output reports/mu-calibration.json \
-      --report reports/mu-calibration.md \
-      --html-report reports/mu-calibration.html
-
-This remains a price-only experiment. Dividends are recorded for data-quality review but are not added to the V1 price-return ledger; no historical fundamentals are backfilled. The final report must retain those limitations.
+Use [Research Data Admission V1](research-data-admission.md) for the offline import and calibration commands. The admit-mu command reruns the validator, checks the full collector manifest, and records the validated batch. Direct import-csv writes do not confer admission. A clean dataset can still be incompatible with the raw-price strategy. Any dividend within the requested window blocks calibration.

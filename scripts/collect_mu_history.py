@@ -11,12 +11,13 @@ import re
 import sys
 import tempfile
 from datetime import datetime, time as dt_time, timedelta, timezone
-from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
+from io import StringIO
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from zoneinfo import ZoneInfo
 
 API_ROOT = "https://api.tiingo.com/tiingo/daily/MU/prices"
 SYMBOL = "US:MU"
@@ -217,12 +218,39 @@ def write_new(path: Path, content: str):
 
 
 def render_csv(rows) -> str:
-    from io import StringIO
     buffer = StringIO(newline="")
     writer = csv.DictWriter(buffer, fieldnames=CSV_FIELDS, lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
     return buffer.getvalue()
+
+
+def make_manifest(csv_path, rows, actions, calendar, retrieved_at, csv_digest):
+    return {
+        "schema_version": 1,
+        "symbol": SYMBOL,
+        "provider": "Tiingo EOD API",
+        "endpoint": API_ROOT,
+        "retrieved_at_utc": retrieved_at,
+        "currency": CURRENCY,
+        "price_basis": "raw_as_traded",
+        "price_field": "close",
+        "adjusted_price_field_not_used": "adjClose",
+        "corporate_action_fields": ["divCash", "splitFactor"],
+        "corporate_action_coverage": "fields required and parsed for every returned daily row",
+        "calendar_reference": calendar,
+        "finalization_cutoff": "20:00 America/New_York (Tiingo may publish corrections until 20:00 ET)",
+        "requested_sessions": len(rows),
+        "actual_sessions": len(rows),
+        "start_date": rows[0]["date"],
+        "end_date": rows[-1]["date"],
+        "csv_file": csv_path.name,
+        "csv_sha256": csv_digest,
+        "actions": actions,
+        "split_event_count": sum(1 for item in actions if Decimal(item["split_factor"]) != 1),
+        "dividend_event_count": sum(1 for item in actions if Decimal(item["dividend"]) > 0),
+        "independent_corporate_action_crosscheck": "not_performed",
+    }
 
 
 def collect(args):
@@ -243,31 +271,9 @@ def collect(args):
     csv_text = render_csv(rows)
     # Manifest is written second. If it fails, the CSV remains identifiable by its hash and can be removed manually.
     write_new(csv_path, csv_text)
-    manifest = {
-        "schema_version": 1,
-        "symbol": SYMBOL,
-        "provider": "Tiingo EOD API",
-        "endpoint": API_ROOT,
-        "retrieved_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "currency": CURRENCY,
-        "price_basis": "raw_as_traded",
-        "price_field": "close",
-        "adjusted_price_field_not_used": "adjClose",
-        "corporate_action_fields": ["divCash", "splitFactor"],
-        "corporate_action_coverage": "fields required and parsed for every returned daily row",
-        "calendar_reference": calendar,
-        "finalization_cutoff": "20:00 America/New_York (Tiingo may publish corrections until 20:00 ET)",
-        "requested_sessions": args.sessions,
-        "actual_sessions": len(rows),
-        "start_date": rows[0]["date"],
-        "end_date": rows[-1]["date"],
-        "csv_file": csv_path.name,
-        "csv_sha256": hashlib.sha256(csv_text.encode("utf-8")).hexdigest(),
-        "actions": actions,
-        "split_event_count": sum(1 for item in actions if Decimal(item["split_factor"]) != 1),
-        "dividend_event_count": sum(1 for item in actions if Decimal(item["dividend"]) > 0),
-        "independent_corporate_action_crosscheck": "not_performed",
-    }
+    manifest = make_manifest(csv_path, rows, actions, calendar,
+                             datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                             hashlib.sha256(csv_text.encode("utf-8")).hexdigest())
     write_new(manifest_path, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     print(f"Wrote {len(rows)} raw MU sessions: {rows[0]['date']} .. {rows[-1]['date']}")
     print(f"CSV: {csv_path}\nManifest: {manifest_path}")
@@ -276,7 +282,11 @@ def collect(args):
 
 
 def read_csv(path: Path):
-    with path.open("r", encoding="utf-8-sig", newline="") as stream:
+    return _read_csv(path.read_bytes())
+
+
+def _read_csv(data):
+    with StringIO(data.decode("utf-8-sig"), newline="") as stream:
         reader = csv.DictReader(stream)
         if reader.fieldnames != list(CSV_FIELDS):
             raise ValueError(f"CSV header must be exactly: {','.join(CSV_FIELDS)}")
@@ -297,7 +307,11 @@ def read_csv(path: Path):
 
 def read_action_reference(path: Path):
     """Optional independent corporate-action CSV: date,dividend,split_factor."""
-    with path.open("r", encoding="utf-8-sig", newline="") as stream:
+    return _read_actions(path.read_bytes())
+
+
+def _read_actions(data):
+    with StringIO(data.decode("utf-8-sig"), newline="") as stream:
         reader = csv.DictReader(stream)
         if reader.fieldnames != list(ACTION_FIELDS):
             raise ValueError(f"Action reference header must be exactly: {','.join(ACTION_FIELDS)}")
@@ -315,13 +329,22 @@ def read_action_reference(path: Path):
     return {day: values for day, values in result.items() if values != (Decimal(0), Decimal(1))}
 
 
-def validate(args):
-    csv_digest = sha256_file(args.csv)
-    rows = read_csv(args.csv)
+def _unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate manifest field")
+    return obj
+
+
+def validate_dataset(args):
+    """Hash, validate and return the very same bytes consumed by the importer."""
+    csv_bytes = args.csv.read_bytes()
+    csv_digest = hashlib.sha256(csv_bytes).hexdigest()
+    rows = _read_csv(csv_bytes)
     manifest_path = args.manifest or args.csv.with_suffix(args.csv.suffix + ".manifest.json")
     try:
         manifest_bytes = manifest_path.read_bytes()
-        manifest = json.loads(manifest_bytes.decode("utf-8"))
+        manifest = json.loads(manifest_bytes.decode("utf-8"), object_pairs_hook=_unique, parse_float=Decimal)
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"Cannot read manifest: {type(exc).__name__}") from None
     if not isinstance(manifest, dict):
@@ -334,7 +357,7 @@ def validate(args):
         raise ValueError("Manifest does not attest to Tiingo raw close semantics")
     if manifest.get("adjusted_price_field_not_used") != "adjClose":
         raise ValueError("Manifest does not record adjusted-close exclusion")
-    if manifest.get("csv_sha256") != csv_digest or sha256_file(args.csv) != csv_digest:
+    if manifest.get("csv_sha256") != csv_digest:
         raise ValueError("CSV SHA-256 does not match manifest")
     if not 1 <= args.min_sessions <= 3500:
         raise ValueError("--min-sessions must be between 1 and 3500")
@@ -388,10 +411,9 @@ def validate(args):
     crosscheck = "not_performed"
     reference_digest = None
     if args.actions_reference:
-        reference_digest = sha256_file(args.actions_reference)
-        reference = read_action_reference(args.actions_reference)
-        if reference_digest != sha256_file(args.actions_reference):
-            raise ValueError("Action reference changed during validation")
+        reference_bytes = args.actions_reference.read_bytes()
+        reference_digest = hashlib.sha256(reference_bytes).hexdigest()
+        reference = _read_actions(reference_bytes)
         if reference != actions:
             missing = sorted(set(reference) - set(actions))
             extra = sorted(set(actions) - set(reference))
@@ -428,8 +450,13 @@ def validate(args):
         "corporate_action_independent_crosscheck": crosscheck,
         "warnings": warnings,
     }
+    return report, rows, manifest
+
+
+def validate(args):
+    report, _, _ = validate_dataset(args)
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return status
+    return report["status"]
 
 
 def build_parser():

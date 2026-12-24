@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import paper_ledger
 import stock_analysis
 import single_stock_calibration
+import research_admission
 import research_data
 import portfolio
 import portfolio_evaluation
@@ -282,6 +283,7 @@ def parse(argv=None):
     paper_ledger.add_parser(cmd, ROOT / "data" / "paper.sqlite3")
     stock_analysis.add_parser(cmd)
     single_stock_calibration.add_parser(cmd)
+    research_admission.add_parser(cmd)
     research_data.add_parser(cmd)
     portfolio_evaluation.add_parser(portfolio.add_parser(cmd))
     oms.add_parser(cmd)
@@ -293,6 +295,9 @@ def parse(argv=None):
 def run(args):
     if args.cmd == 'analyze':
         return stock_analysis.main(args)
+    if args.cmd == 'admit-mu':
+        args.source = label(args.source)
+        return research_admission.admit(args, connect=connect, write_bars=write_bars)
     if args.cmd == 'calibrate':
         return single_stock_calibration.main(args)
     if args.cmd == 'paper-collect':
@@ -455,6 +460,9 @@ def main(argv=None):
     args = parse(argv)
     try:
         return run(args) or 0
+    except research_admission.Blocked as exc:
+        print(f'BLOCKED：{exc}', file=sys.stderr)
+        return 2
     except (ValueError, OSError, sqlite3.Error, csv.Error) as exc:
         print(f'错误：{exc}', file=sys.stderr)
         return 1
