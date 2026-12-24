@@ -307,17 +307,19 @@ def _read_csv(data):
 
 def read_action_reference(path: Path):
     """Optional independent corporate-action CSV: date,dividend,split_factor."""
-    return _read_actions(path.read_bytes())
+    return _read_actions(path.read_bytes())[0]
 
 
-def _read_actions(data):
+def _read_actions(data, *, timed=False):
+    fields = ACTION_FIELDS + (("available_at", "pay_day") if timed else ())
+    terms = {}
     with StringIO(data.decode("utf-8-sig"), newline="") as stream:
         reader = csv.DictReader(stream)
-        if reader.fieldnames != list(ACTION_FIELDS):
-            raise ValueError(f"Action reference header must be exactly: {','.join(ACTION_FIELDS)}")
+        if reader.fieldnames != list(fields):
+            raise ValueError(f"Action reference header must be exactly: {','.join(fields)}")
         result = {}
         for line, row in enumerate(reader, start=2):
-            if None in row or any(row.get(field) in (None, "") for field in ACTION_FIELDS):
+            if None in row or None in row.values() or any(not row[k] for k in ACTION_FIELDS):
                 raise ValueError(f"Action reference line {line} has missing/extra columns")
             day = iso_date(row["date"], f"action reference line {line} date")
             if day in result:
@@ -326,7 +328,11 @@ def _read_actions(data):
                 decimal_value(row["dividend"], f"{day}.dividend", nonnegative=True),
                 decimal_value(row["split_factor"], f"{day}.split_factor", positive=True),
             )
-    return {day: values for day, values in result.items() if values != (Decimal(0), Decimal(1))}
+            if timed:
+                if result[day] == (0, 1):
+                    raise ValueError(f"Unexpected non-event in timed reference: {day}")
+                terms[day] = {k: row[k] for k in ("available_at", "pay_day")}
+    return {day: values for day, values in result.items() if values != (0, 1)}, terms
 
 
 def _unique(pairs):
@@ -336,7 +342,7 @@ def _unique(pairs):
     return obj
 
 
-def validate_dataset(args):
+def validate_dataset(args, *, timed_actions=False):
     """Hash, validate and return the very same bytes consumed by the importer."""
     csv_bytes = args.csv.read_bytes()
     csv_digest = hashlib.sha256(csv_bytes).hexdigest()
@@ -392,10 +398,12 @@ def validate_dataset(args):
     for previous, current in zip(rows, rows[1:]):
         old = Decimal(previous["close"])
         new = Decimal(current["close"])
-        change = abs(new / old - 1)
-        # A small cash distribution does not explain an arbitrary price gap.
-        # The downstream raw-close loader rejects every jump at this threshold.
-        if change >= Decimal("0.35") and actions.get(current["date"], (0, 1))[1] == 1:
+        cash, factor = actions.get(current["date"], (0, 1))
+        # Only a documented split may explain a large raw gap. Check the
+        # economic return as well, before admitting even a single bar.
+        raw_gap = factor == 1 and abs(new / old - 1) >= Decimal("0.35")
+        adjusted_gap = timed_actions and abs((new * factor + cash) / old - 1) >= Decimal("0.35")
+        if raw_gap or adjusted_gap:
             unexplained_jumps.append(current["date"])
     if unexplained_jumps:
         raise ValueError(f"Unexplained >=35% raw-price jumps; check missing splits/actions: {unexplained_jumps[:8]}")
@@ -403,17 +411,18 @@ def validate_dataset(args):
     split_count = sum(1 for _, split in actions.values() if split != 1)
     if manifest.get("dividend_event_count") != dividend_count or manifest.get("split_event_count") != split_count:
         raise ValueError("Manifest corporate-action counts do not match action rows")
-    if split_count:
+    if split_count and not timed_actions:
         raise ValueError(
             "A split event exists inside this raw-price window. PR #19's V1 simulator does not "
             "apply split-driven share-quantity changes; do not import/calibrate until that support exists."
         )
     crosscheck = "not_performed"
     reference_digest = None
+    terms = {}
     if args.actions_reference:
         reference_bytes = args.actions_reference.read_bytes()
         reference_digest = hashlib.sha256(reference_bytes).hexdigest()
-        reference = _read_actions(reference_bytes)
+        reference, terms = _read_actions(reference_bytes, timed=timed_actions)
         if reference != actions:
             missing = sorted(set(reference) - set(actions))
             extra = sorted(set(actions) - set(reference))
@@ -450,6 +459,8 @@ def validate_dataset(args):
         "corporate_action_independent_crosscheck": crosscheck,
         "warnings": warnings,
     }
+    if timed_actions:
+        report["action_terms"] = terms
     return report, rows, manifest
 
 

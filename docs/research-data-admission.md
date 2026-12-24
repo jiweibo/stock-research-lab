@@ -12,20 +12,37 @@ flowchart TD
   D --> E{"重验文件、准入指纹和整批 SQLite 行情"}
   E -->|不一致| F["停止，不生成校准报告"]
   E -->|一致| G{"指定窗口内有分红或拆股？"}
-  G -->|有| F
+  G -->|有| K{"总收益模式且时点证据完整？"}
+  K -->|否| F
+  K -->|是| H
   G -->|无| H["冻结快照并执行滚动校准"]
   I["显式 --synthetic"] --> J["内存生成虚构行情，输出带测试标识的报告"]
 ```
 
 | 阶段 | 规则 |
 |---|---|
-| 数据校验 | 接受 756–3500 个连续、已定稿的 XNYS 交易日。只接受原始 close。检查币种、精度、日期、缺口、重复、异常跳变、清单版本、来源、采集时间、事件明细和独立参照。整批存在拆股时拒绝导入。 |
+| 数据校验 | 接受 756–3500 个连续、已定稿的 XNYS 交易日。只接受原始 close。检查币种、精度、日期、缺口、重复、异常跳变、清单版本、来源、采集时间、事件明细和独立参照。原价模式下整批存在拆股时拒绝导入。 |
 | 正式准入 | 复用采集器校验结果。缺少独立参照、事件不一致、仍有警告或校验失败时不授予准入。记录三个原文件的 SHA-256、规范化行情指纹、来源、日期、事件日期和校验结果。 |
 | 校准 | 要求外部指定准入指纹。只读重验原文件和完整批次。以批次末日为截止日，严格取最后 N 个交易日，默认 N 为 756，且不得低于 756。拒绝超出批次的请求，不补齐、不移动末日、不自动缩短。 |
-| 公司行动 | 对实际窗口全程检查，包含首尾、预热、训练、滚动验证和保留期。窗口内有分红时停止。原始价格策略回放直接读取原始收盘价，并检查快照及已加载的行动，即使来源标签不符也拒绝窗口内的行动。其他策略沿用原有收益指数。 |
+| 公司行动 | 对实际窗口全程检查，包含首尾、预热、训练、滚动验证和保留期。原价模式下窗口内有分红时停止。原始价格策略回放直接读取原始收盘价，并检查快照及已加载的行动，即使来源标签不符也拒绝窗口内的行动。其他策略沿用原有收益指数。 |
 | 结果 | JSON 的 input.admission 保留整批证据与实际窗口指纹。准入 ID 作为快照 spec.action_source 绑定到快照与评估指纹。Markdown 和 HTML 显示 ID 或合成警告。全部仅供研究。 |
 
-**恰好 756 行的批次无法同时通过两道检查。** #21 对长样本少于 6 次分红给出阻断警告，#22 的原始价格策略又要求实际窗口内没有公司行动。校验通过的整批含分红时，full_window_raw_price_policy 为 BLOCKED。更长批次只有在指定尾段无事件时才可能运行。程序不搜索无事件区间。不要为了得到结果删改分红记录、调小窗口或替换为复权价。若要研究含分红的区间，后续需要单独定义信号价格口径和分红入账规则，并取得相应的时点、派息日等证据。
+## 两种口径
+
+| 参数 | 独立参照的 CSV 表头 | 信号与记账 |
+|---|---|---|
+| `--corporate-actions raw`（默认） | `date,dividend,split_factor` | #22 原始价格趋势策略保留精确收盘价比较。整批拆股或校准窗口内分红均阻断。 |
+| `--corporate-actions total-return` | `date,dividend,split_factor,available_at,pay_day` | 单独注册 trend_review_total_return。趋势、均线和动量使用逐日总收益指数。全部候选、买入持有和基准按原始价格成交和估值，共用公司行动账本。 |
+
+#21 要求长样本至少有 6 次分红。恰好 756 日的合格批次因此无法通过默认原价策略。需要研究这种批次时，准入和校准两步都显式选择 total-return。两个模式不共用准入凭据。输出中的 full_window_raw_price_policy 只表示整批原价策略的兼容性。它为 BLOCKED 时，总收益模式仍可在证据齐备时运行。不要删除事件或替换为复权价。
+
+独立参照每次事件占一行，日期为除息日或拆股生效日，金额为每股税前美元，拆股因子为新股数除以旧股数。available_at 必须是带时区的证据可用时间，最晚为生效日收盘，禁止用采集时间倒填。现金分红必须给出 pay_day，不能早于除息日，窗口内须为交易日。拆股的 pay_day 留空。没有可信时点或派息日时停止，不猜测。
+
+逐日信号指数从 100 开始。对相邻交易日，指数乘以 `(当日原价 × 拆股因子 + 每股分红) / 前日原价`。信号只取截至决策日已生效的事件，未来行动不会回调历史价格。策略仍只使用价格类指标，不包含基本面。原始成交价没有重复复权。
+
+- 每折从空仓开始。除息日先按已有股数记应收，再执行前日订单。派息日应收转为可用现金，窗口外待支付的部分保留在净值中。未扣股息税，不强制自动再投资。
+- 拆股按精确有理数调整股数，旧挂单失效。无法整除的碎股、同日拆股和分红、超过 10000 的最简分子或分母均拒绝处理。拆股无法解释的 35% 及以上异常跳变仍会被拦截。
+- 每次校准在本地重新核验文件和数据库。快照保存完整事件。新增策略标识使已有 raw 策略在回放含行动的快照时仍然拒绝运行。合成演示不能申请总收益模式，相关回归只使用独立临时库和测试证据。
 
 ## 本地离线验收
 
@@ -53,13 +70,13 @@ test ! -e "$out/unused.db" && grep -q SYNTHETIC "$out/report.md"
 
 ## 已拥有真实证据时
 
-参考[采集与独立校验](mu-history.md)准备三个原文件。独立参照应覆盖本批次，按除息日或拆股生效日给出 date,dividend,split_factor。先人工核对出处、覆盖范围和单位。保留原文件，不在仓库中提交令牌、行情、数据库或报告。
+参考[采集与独立校验](mu-history.md)准备三个原文件。独立参照应覆盖本批次，以下示例使用五列的总收益参照。三列原价模式请同时去掉两条命令里的 --corporate-actions total-return 并使用三列参照。先人工核对出处、覆盖范围和单位。保留原文件，不在仓库中提交令牌、行情、数据库或报告。
 
 ```bash
 work="$(mktemp -d)"
-python3 stocklab.py --db "$work/research.db" admit-mu \
+python3 stocklab.py --db "$work/research.db" admit-mu --corporate-actions total-return \
   --csv data/import/mu-raw-daily.csv \
-  --actions-reference data/import/mu-actions-independent.csv \
+  --actions-reference data/import/mu-actions-timed.csv \
   > "$work/admission.json" && cat "$work/admission.json"
 ```
 
@@ -67,7 +84,7 @@ python3 stocklab.py --db "$work/research.db" admit-mu \
 
 ```bash
 key="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["admission_sha256"])' "$work/admission.json")"
-python3 stocklab.py --db "$work/research.db" calibrate MU --admission "$key" \
+python3 stocklab.py --db "$work/research.db" calibrate MU --admission "$key" --corporate-actions total-return \
   --lookback-sessions 756 --snapshot-output "$work/snapshot.json" \
   --output "$work/result.json" --report "$work/report.md" --html-report "$work/report.html"
 ```

@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
+from decimal import Decimal as D
 from pathlib import Path
 from unittest.mock import patch
 
@@ -217,6 +218,156 @@ class AdmissionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '公司行动'):
             portfolio.simulate(snap, 'US', dict(cfg, strategy=strategy),
                                registry=portfolio.load_registry(['single_stock_calibration']))
+
+    def timed_fixture(self, *, real=False, split=True):
+        if real:
+            self.calendar.stop()
+            days, label = mu.expected_sessions_between('2019-01-02', '2023-12-29')
+            self.days = days[-756:]
+        else:
+            self.days = calibration._demo_window(756)[0].days
+            label = 'fixture'
+            mock = patch.object(mu, 'expected_sessions_between', return_value=(self.days, label))
+            mock.start()
+            self.addCleanup(mock.stop)
+            schedule = patch.object(pit, 'sessions', calibration._demo_window(756)[1])
+            schedule.start()
+            self.addCleanup(schedule.stop)
+        self.fixture(range(30, 756, 63), calendar=label)
+        meta = pit.read(self.manifest)
+        if split:
+            rows = mu.read_csv(self.csv)
+            for row in rows[650:]:
+                row['close'] = str(D(row['close']) / 2)
+            self.csv.write_text(mu.render_csv(rows))
+            meta['csv_sha256'] = mu.sha256_file(self.csv)
+            meta['actions'].append(dict(date=self.days[650], dividend='0', split_factor='2'))
+            meta['split_event_count'] = 1
+            self.manifest.write_text(json.dumps(meta))
+        lines = ['date,dividend,split_factor,available_at,pay_day']
+        for event in meta['actions']:
+            day = event['date']
+            pay = self.days[self.days.index(day) + 2] if event['split_factor'] == '1' else ''
+            lines.append(f"{day},{event['dividend']},{event['split_factor']},{day}T12:00:00Z,{pay}")
+        self.ref.write_text('\n'.join(lines) + '\n')
+        self.admit_args.extend(['--corporate-actions', 'total-return'])
+
+    def test_timed_events_ledger_and_calibration(self):
+        self.timed_fixture()
+        key = self.admit()
+        self.cli(self.run_args + ['--admission', key, '--corporate-actions', 'total-return'])
+        snap = portfolio.open_snapshot(self.outputs[0])
+        report = pit.read(self.outputs[1])
+        self.assertEqual(report['input']['admission']['window_events'], 13)
+        self.assertEqual(report['input']['signal_basis'], 'pit_total_return_index')
+        self.assertEqual(len(snap['dataset']['actions']), 13)
+        self.assertTrue(all(a['source'] == key for a in snap['dataset']['actions']))
+        book = report['evaluation']['books']['US']
+        self.assertEqual(len(book['walk_forward']), 12)
+        trend = book['holdout']['results']['trend-review-v1-total-return']['strategy']
+        self.assertEqual(trend['name'], 'trend_review_total_return')
+        for output in self.outputs[2:]:
+            self.assertIn('总收益指数', output.read_text())
+            self.assertNotIn('要求窗口内没有拆股和分红', output.read_text())
+        cfg = snap['spec']['books']['US']
+        inputs = portfolio.load_book(snap, 'US', cfg)
+        _, raw, index, _ = inputs[1]['mu']
+        self.assertAlmostEqual(index[650] / index[649], 2 * raw[650] / raw[649])
+        self.assertAlmostEqual(index[660] / index[659], (raw[660] + D('0.1')) / raw[659])
+        hold = dict(cfg, strategy=dict(name='buy_and_hold', params={}))
+        sim = portfolio.simulate(snap, 'US', hold, registry=calibration.registry(),
+                                 inputs=inputs, start=630)
+        marks = {m['day']: m for m in sim['marks']}
+        qty = marks[self.days[649]]['shares']['mu']
+        self.assertGreater(qty, 0)
+        self.assertEqual(marks[self.days[650]]['shares']['mu'], 2 * qty)
+        payment = D('0.1') * 2 * qty
+        self.assertEqual(marks[self.days[660]]['dividend_receivables'], payment)
+        self.assertEqual(marks[self.days[662]]['dividend_receivables'], 0)
+        self.assertEqual(marks[self.days[662]]['settled_cash'] - marks[self.days[661]]['settled_cash'],
+                         payment)
+        self.assertEqual(sum(e['kind'] == 'dividend_payment' for e in sim['ledger']), 2)
+        raw_spec = dict(trend, name='trend_review_price_only')
+        with self.assertRaisesRegex(ValueError, '公司行动'):
+            portfolio.simulate(snap, 'US', dict(cfg, strategy=raw_spec), registry=calibration.registry())
+        snap['spec']['action_source'] = 'unverified'
+        with self.assertRaisesRegex(ValueError, '来源'):
+            portfolio.simulate(snap, 'US', dict(cfg, strategy=trend),
+                               registry=calibration.registry(), inputs=inputs)
+
+    def test_holdout_cash_revision_cannot_change_training(self):
+        self.timed_fixture(split=False)
+        def run():
+            key = self.admit()
+            self.cli(self.run_args + ['--admission', key, '--corporate-actions', 'total-return'])
+            result = pit.read(self.outputs[1])
+            for path in self.outputs:
+                path.unlink()
+            return result
+
+        first = run()
+        meta = pit.read(self.manifest)
+        event = meta['actions'][-1]
+        event['dividend'] = '0.25'
+        self.manifest.write_text(json.dumps(meta))
+        day = event['date']
+        self.ref.write_text(self.ref.read_text().replace(f'{day},0.1,', f'{day},0.25,'))
+        second = run()
+        self.assertNotEqual(first['snapshot_sha256'], second['snapshot_sha256'])
+        a, b = (r['evaluation']['books']['US'] for r in (first, second))
+        self.assertEqual(a['walk_forward'], b['walk_forward'])
+        for name, old in a['holdout']['results'].items():
+            new = b['holdout']['results'][name]
+            self.assertEqual(old['strategy'], new['strategy'])
+            self.assertEqual(old.get('training_trials'), new.get('training_trials'))
+        self.assertNotEqual(a['holdout']['results']['buy-and-hold']['metrics']['final_nav'],
+                            b['holdout']['results']['buy-and-hold']['metrics']['final_nav'])
+
+    def test_mode_binding_and_timing_tamper(self):
+        self.timed_fixture(split=False)
+        key = self.admit()
+        self.assertIn('口径', self.cli(self.run_args + ['--admission', key], 2))
+        self.ref.write_text(self.ref.read_text().replace('T12:', 'T13:', 1))
+        self.assertIn('指纹', self.cli(self.run_args + ['--admission', key,
+                                                    '--corporate-actions', 'total-return'], 1))
+        self.cli(self.run_args + ['--synthetic', '--corporate-actions', 'total-return'], 1)
+
+    def test_timing_missing_invalid_or_late_is_rejected_before_writes(self):
+        self.timed_fixture()
+        original = self.ref.read_text()
+        for bad in [original.replace('T12:', 'T21:', 1),
+                    original.replace(self.days[32], '', 1),
+                    original.replace(self.days[32], self.days[29], 1),
+                    original.replace('0.1,1,', '0.2,1,', 1),
+                    original.replace('0,2,', '0,3,', 1),
+                    original.replace('available_at,pay_day', 'pay_day,available_at'),
+                    original.rstrip() + self.days[651]]:
+            with self.subTest(case=bad[-50:]):
+                self.ref.write_text(bad)
+                self.cli(self.admit_args, 1)
+                self.assertFalse(self.db.exists())
+
+    def test_split_cannot_mask_unexplained_jump(self):
+        self.timed_fixture()
+        meta = pit.read(self.manifest)
+        meta['actions'][-1]['split_factor'] = '3'
+        self.manifest.write_text(json.dumps(meta))
+        self.ref.write_text(self.ref.read_text().replace('0,2,', '0,3,'))
+        self.assertIn('35%', self.cli(self.admit_args, 1))
+        self.assertFalse(self.db.exists())
+
+    def test_dividends_only_756_real_calendar(self):
+        try:
+            import exchange_calendars  # noqa: F401
+        except ImportError:
+            self.skipTest('exchange-calendars unavailable')
+        self.timed_fixture(real=True, split=False)
+        key = self.admit()
+        self.cli(self.run_args + ['--admission', key, '--corporate-actions', 'total-return'])
+        result = pit.read(self.outputs[1])
+        self.assertEqual(result['input']['admission']['window_events'], 12)
+        self.assertEqual(result['evaluation']['books']['US']['holdout']['evaluation']['sessions'], 126)
+        self.assertEqual(result.pop('report_sha256'), pit.fingerprint(result))
 
     def test_real_calendar_with_fictional_prices(self):
         try:

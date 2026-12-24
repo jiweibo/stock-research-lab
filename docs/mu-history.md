@@ -43,7 +43,7 @@ The script deliberately does not commit market data. It requires a local token a
       --csv data/import/mu-raw-daily.csv \
       --min-sessions 756
 
-Validation checks the exact CSV schema, symbol/currency, ascending unique dates, minimum row count, exact XNYS session coverage, manifest consistency, SHA-256, action-event dates and counts, and unexplained raw-price jumps of 35% or more. A detected split event is a hard failure: PR #19's V1 simulator does not yet adjust share quantities for splits, so raw prices spanning a split must not be passed into this calibration as if the share count were unchanged.
+Validation checks the exact CSV schema, symbol/currency, ascending unique dates, minimum row count, exact XNYS session coverage, manifest consistency, SHA-256, action-event dates and counts, and unexplained raw-price jumps of 35% or more. In the three-column raw validator, a detected split event is a hard failure: PR #19's V1 simulator does not yet adjust share quantities for splits, so raw prices spanning a split must not be passed into this calibration as if the share count were unchanged.
 
 The Tiingo daily response provides action fields, but a single vendor response is not an independent verification. For a full PASS, supply a separately sourced corporate-action reference CSV with this exact header and one row per event:
 
@@ -60,4 +60,4 @@ Only a full PASS exits with code 0 for validate. Missing independent evidence, f
 
 ### Formal admission and calibration
 
-Use [Research Data Admission V1](research-data-admission.md) for the offline import and calibration commands. The admit-mu command reruns the validator, checks the full collector manifest, and records the validated batch. Direct import-csv writes do not confer admission. A clean dataset can still be incompatible with the raw-price strategy. Any dividend within the requested window blocks calibration.
+Use [Research Data Admission V1](research-data-admission.md) for the offline import and calibration commands. The admit-mu command reruns the validator, checks the full collector manifest, and records the validated batch. Direct import-csv writes do not confer admission. A clean dataset can still be incompatible with the raw-price strategy. A dividend within the requested window blocks raw calibration. For timed evidence use admit-mu --corporate-actions total-return directly with the five-column reference. The standalone validate command is a three-column diagnostic for raw mode only.
