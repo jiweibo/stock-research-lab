@@ -40,6 +40,27 @@ class WebApiTests(unittest.TestCase):
                 invalid = {"mode":"demo", "symbol":"US:DEMO"} | extra
                 self.assertEqual(self.client.post("/api/analysis", json=invalid).status_code, 422)
 
+    def test_cli_web_policy_parity_and_validation(self):
+        import contextlib
+        import io
+        import json
+        import stocklab
+
+        for mode in ('legacy_half', 'transition_once', 'fixed_target'):
+            payload = dict(mode='demo', symbol='US:DEMO', scope='price_only', reduce_mode=mode,
+                           rsi_period=7, current_weight_pct=8, max_weight_pct=10)
+            response = self.client.post('/api/analysis', json=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(stocklab.main(['analyze', '--demo', '--json', '--scope', 'price_only',
+                                                '--reduce-mode', mode, '--rsi-period', '7',
+                                                '--weight', '8', '--cap', '10']), 0)
+            self.assertEqual(response.json(), json.loads(output.getvalue()))
+        for invalid in [dict(rsi_period=True), dict(rsi_period=250), dict(reduce_mode='other'),
+                        dict(reduce_exposure='-1'), dict(rsi_max='NaN'), dict(scope='live')]:
+            self.assertEqual(self.client.post('/api/analysis', json=payload | invalid).status_code, 422)
+
     def test_online_analysis_requires_server_and_browser_opt_in(self):
         payload = {"mode": "online", "symbol": "MU"}
         headers = {"host": "127.0.0.1:8000", "x-stocklab-quotes": "once",

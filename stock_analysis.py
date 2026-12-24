@@ -1,6 +1,7 @@
 """Single-stock, read-only research. Outputs describe scenarios, never orders."""
 import json
 import re
+from decimal import Decimal as D
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,7 +13,9 @@ import backtest
 import market_data
 import research_data
 
-POLICY = 'trend-review-v1'
+import trend_policy as policy
+
+POLICY = policy.VERSION
 
 
 def weight(value):
@@ -24,53 +27,35 @@ def weight(value):
     return v
 
 
-def scenarios(votes, facts, metrics, today, current, cap):
-    """A conservative entry checklist. Price exits never depend on earnings availability."""
-    blockers = []
-    if votes != 3:
-        blockers.append('三项趋势条件未全部满足')
-    event = facts['earnings_date']
-    if not event or data.iso(event) < today:
-        blockers.append('下一次财报日期未确认')
-    elif (data.iso(event) - today).days <= 3:
-        blockers.append('未来三天内有财报，等待披露后重新分析')
-    if any(facts[k] is None for k in data.FACTS):
-        blockers.append('盈利、增长、毛利率或估值数据不完整')
-    elif (facts['eps_ttm'] <= 0 or facts['gross_margin_pct'] <= 0
-          or min(facts['revenue_yoy_pct'], facts['eps_yoy_pct']) < 0):
-        blockers.append('盈利、营收增长或毛利率未通过筛选')
-    if facts['pe_rank_pct'] is not None and facts['pe_rank_pct'] >= 90:
-        blockers.append('市盈率处于所给历史样本的最高一成')
-    if metrics['rsi14'] >= 75:
-        blockers.append('RSI 达到 75，暂缓追涨')
-    if cap == 0:
-        blockers.append('仓位上限为零')
+def _fraction(percent):
+    return D(percent) / 100 if percent is not None else None
 
-    flat = 'WAIT' if blockers else 'BUY'
-    held = 'SELL' if votes == 0 else ('REDUCE' if votes == 1 else 'HOLD')
-    reason = ['趋势条件全部失效', '只剩一项趋势条件', '仍满足两项趋势条件', '三项趋势条件均满足'][votes]
-    if cap == 0 and held != 'SELL':
-        held, reason = 'SELL', '仓位上限为零'
-    target = None
-    if current is not None:
-        if current == 0:
-            target = cap if flat == 'BUY' else 0
-        else:
-            target = 0 if held == 'SELL' else (current / 2 if held == 'REDUCE' else current)
-            if cap is not None and target > cap:
-                target = cap
-                reason += '，当前仓位超过设定上限'
-                held = 'REDUCE' if cap else 'SELL'
-    return dict(policy=POLICY, eligible_count=votes, flat=flat, held=held,
-                entry_blockers=blockers, held_reason=reason,
-                current_weight_pct=current, max_weight_pct=cap, target_weight_pct=target,
-                selected=None if current is None else (flat if current == 0 else held))
+
+def _decision(config, context):
+    result = policy.evaluate_policy(config, context)
+    cap = D(config.max_exposure) if config.max_exposure is not None else None
+    target = result['target_exposure']
+    return dict(result, current_weight_pct=None if context.current is None else context.current * 100,
+                max_weight_pct=None if cap is None else cap * 100,
+                target_weight_pct=None if target is None else target * 100)
+
+
+def scenarios(votes, facts, metrics, today, current, cap):
+    """Compatibility entry point for callers with precomputed default signals."""
+    config = policy.PolicyConfig(max_exposure=None if cap is None else str(_fraction(cap)))
+    context = policy.PolicyContext(votes, None, D(metrics['rsi14']), _fraction(current), facts, today)
+    return _decision(config, context)
 
 
 def analyze(db, symbol, *, mode='local', source=None, facts=None,
-            current_weight_pct=None, max_weight_pct=None, tiger_paper=None, now=None):
+            current_weight_pct=None, max_weight_pct=None, tiger_paper=None, now=None,
+            scope='full_review', reduce_mode='legacy_half', reduce_exposure='0.5',
+            reduce_target_exposure='0.5', rsi_period=14, rsi_max='75'):
     symbol = data.ticker(symbol)
     current, cap = weight(current_weight_pct), weight(max_weight_pct)
+    config = policy.PolicyConfig(scope=scope, reduce_mode=reduce_mode, reduce_exposure=reduce_exposure,
+                                 reduce_target_exposure=reduce_target_exposure, rsi_period=rsi_period,
+                                 rsi_max=rsi_max, max_exposure=None if cap is None else str(_fraction(cap)))
     if mode not in ('local', 'online', 'demo') or (mode != 'local' and (source is not None or facts is not None)):
         raise ValueError('仅本地模式允许指定行情源和补充基本面')
     if source is not None and (not isinstance(source, str) or not re.fullmatch('[a-z0-9][a-z0-9_-]{0,39}', source)):
@@ -116,7 +101,13 @@ def analyze(db, symbol, *, mode='local', source=None, facts=None,
     financials = data.fundamentals(facts, symbol, today, days[-1], prices[-1])
     metrics = signals.indicators(prices, window.highs, window.lows)
     history = signals.signals(symbol, days, prices)
-    decisions = scenarios(list(history[-1].values()).count('eligible'), financials, metrics, today, current, cap)
+    context = policy.price_context(config, symbol, prices, _fraction(current),
+                                   facts=financials if scope == 'full_review' else None, today=today)
+    decisions = _decision(config, context)
+    if rsi_period == 14:
+        metrics['rsi14'] = context.rsi
+    if scope == 'price_only':
+        window.warnings.append('仅评估价格条件，未对盈利、估值和财报风险进行开仓筛选')
     if mode == 'local':
         window.warnings.append('本地仅有收盘价，无法计算 ATR 和 ADX')
     if len(days) < 34:
@@ -133,6 +124,7 @@ def analyze(db, symbol, *, mode='local', source=None, facts=None,
                   executable=False, position_source=position_source, prices=series, indicators=metrics, fundamentals=financials,
                   facts_source='manual' if mode == 'local' and facts is not None else (source if facts else None),
                   disclosures=window.filings, warnings=window.warnings, decision=decisions,
+                  policy=config.metadata(),
                   signals={name: dict(params=params, status=history[-1][name], previous=history[-2][name])
                            for name, params in signals.DEFAULTS.items()},
                   backtest=signals.replay(symbol, days, prices, history))
@@ -154,6 +146,12 @@ def add_parser(commands):
     position.add_argument('--tiger-paper', type=Path, help='本地老虎模拟仓位或只读采集文件，仅限离线')
     position.add_argument('--weight', help='当前持仓占组合的百分比，空仓填 0')
     p.add_argument('--cap', help='研究场景的单股仓位上限百分比')
+    p.add_argument('--scope', choices=('full_review', 'price_only'), default='full_review')
+    p.add_argument('--reduce-mode', choices=policy.MODES, default='legacy_half')
+    p.add_argument('--reduce-exposure', default='0.5', help='减仓后保留的比例，0–1')
+    p.add_argument('--reduce-target-exposure', default='0.5', help='固定目标比例，0–1')
+    p.add_argument('--rsi-period', type=int, default=14)
+    p.add_argument('--rsi-max', default='75')
     p.add_argument('--output', type=Path, help='新建 JSON 报告')
     p.add_argument('--json', action='store_true', help='直接打印 JSON')
 
@@ -164,7 +162,10 @@ def main(args):
     result = analyze(args.db, args.symbol or 'US:DEMO',
                      mode='demo' if args.demo else ('online' if args.online else 'local'),
                      source=args.source, facts=research_data.read(args.facts) if args.facts else None,
-                     current_weight_pct=args.weight, max_weight_pct=args.cap, tiger_paper=args.tiger_paper)
+                     current_weight_pct=args.weight, max_weight_pct=args.cap, tiger_paper=args.tiger_paper,
+                     scope=args.scope, reduce_mode=args.reduce_mode, reduce_exposure=args.reduce_exposure,
+                     reduce_target_exposure=args.reduce_target_exposure, rsi_period=args.rsi_period,
+                     rsi_max=args.rsi_max)
     if args.output:
         backtest.atomic_export(args.output, result)
     if args.json:
@@ -175,6 +176,7 @@ def main(args):
     last, stats, decision = result['prices'][-1], result['indicators'], result['decision']
     print(f"{result['symbol']} | {result['source']} | {last['day']} 收盘 {last['close']} {result['currency']}")
     print(f"MA5 {stats['ma5']:.2f} · MA20 {stats['ma20']:.2f} · 20 日动量 {stats['momentum_pct']:+.2f}%")
+    print(f"{POLICY} · {args.scope} · {args.reduce_mode} · RSI({args.rsi_period}) {decision['rsi']:.2f}")
     for name, signal in result['signals'].items():
         print(f"{name}  {signal['previous']} → {signal['status']}")
     print(f"空仓 {decision['flat']} · 已持有 {decision['held']}（{decision['held_reason']}）")

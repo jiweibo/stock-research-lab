@@ -160,6 +160,17 @@ def simulate(snap, market, cfg, *, registry=strategies.BUILTINS, inputs=None, st
     if not 0 <= start < stop <= len(calendar):
         raise ValueError('组合回放交易日范围无效')
     strategy = registry.create(strategy_spec(cfg))
+    # Raw-price policies use exact closes: compounding a normalized index can
+    # change a strict SMA comparison at equality. Never silently ignore actions.
+    history_column = 2
+    if getattr(strategy, 'raw_price_only', False):
+        # A mismatched action_source must not conceal an event in the frozen data.
+        in_window = any(e['instrument_id'] in feeds
+                        and calendar[0]['day'] <= e['effective_day'] <= calendar[-1]['day']
+                        for e in snap['dataset']['actions'])
+        if in_window or any(events for feed in feeds.values() for events in feed[3].values()):
+            raise ValueError('仅原始价格策略不支持含公司行动的回放')
+        history_column = 1
     c = bt.config(SimpleNamespace(**{**cfg,'lookback':2,'lot':None}), market)
     slip = c.slip / BPS
     settlement_days = cfg['settlement_days']
@@ -253,7 +264,7 @@ def simulate(snap, market, cfg, *, registry=strategies.BUILTINS, inputs=None, st
         history_end = idx + 1
         history_start = max(0, history_end - strategy.history_length)
         history = MappingProxyType({
-            ident: tuple(feed[2][history_start:history_end]) for ident, feed in feeds.items()
+            ident: tuple(feed[history_column][history_start:history_end]) for ident, feed in feeds.items()
         })
         exposures = MappingProxyType({
             ident: (prices[ident] * holdings[ident] / nav / Decimal(cfg['weights'][ident])
@@ -305,17 +316,27 @@ def engine_metadata(specs, *, registry=strategies.BUILTINS):
     names = ('portfolio.py', 'research_data.py', 'backtest.py', 'strategies.py',
              'portfolio_targets.py', 'portfolio_risk.py')
     strategy_sources = {}
+    dependencies = set()
+    policies = {}
     for spec in specs:
         if spec['name'] in strategy_sources:
             continue
         implementation = registry.implementation(spec)
+        if getattr(implementation, 'policy_sources', ()):
+            dependencies.update(implementation.policy_sources)
+            policies[spec['name']] = dict(version=implementation.policy_version,
+                                          scope=implementation.policy_scope)
         source = inspect.getsourcefile(implementation)
         if source is None or not Path(source).is_file():
             raise ValueError(f"策略 {spec['name']} 需要可追溯的 Python 源文件")
         strategy_sources[spec['name']] = hashlib.sha256(Path(source).read_bytes()).hexdigest()
-    return dict(mode=MODE, version=(root/'VERSION').read_text().strip(),
-                source_sha256={name:hashlib.sha256((root/name).read_bytes()).hexdigest() for name in names},
-                strategy_source_sha256=strategy_sources)
+    hashes = {name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+              for name in (*names, *sorted(dependencies))}
+    engine = dict(mode=MODE, version=(root/'VERSION').read_text().strip(),
+                  source_sha256=hashes, strategy_source_sha256=strategy_sources)
+    if policies:
+        engine['policies'] = policies
+    return engine
 
 
 def replay(snap, *, registry=strategies.BUILTINS):

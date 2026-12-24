@@ -42,6 +42,12 @@ class AnalysisRequest(BaseModel, extra="forbid"):
     current_weight_pct: StrictStr | StrictInt | StrictFloat | None = None
     max_weight_pct: StrictStr | StrictInt | StrictFloat | None = None
     facts: dict[str, Any] | None = None
+    scope: Literal["full_review", "price_only"] = "full_review"
+    reduce_mode: Literal["legacy_half", "transition_once", "fixed_target"] = "legacy_half"
+    reduce_exposure: StrictStr = "0.5"
+    reduce_target_exposure: StrictStr = "0.5"
+    rsi_period: StrictInt = 14
+    rsi_max: StrictStr = "75"
 
 
 def _quotes_enabled():
@@ -60,7 +66,10 @@ def stock_report(payload: AnalysisRequest, request: Request):
     try:
         return stock_analysis.analyze(
             ROOT / "data" / "research.sqlite3", payload.symbol, mode=payload.mode,
-            source=payload.source, facts=payload.facts,
+            source=payload.source, facts=payload.facts, scope=payload.scope,
+            reduce_mode=payload.reduce_mode, reduce_exposure=payload.reduce_exposure,
+            reduce_target_exposure=payload.reduce_target_exposure, rsi_period=payload.rsi_period,
+            rsi_max=payload.rsi_max,
             current_weight_pct=payload.current_weight_pct, max_weight_pct=payload.max_weight_pct,
         )
     except ValueError as exc:

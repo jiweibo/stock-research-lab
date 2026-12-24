@@ -6,7 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import analysis_data as analysis_data
-import analysis_signals
+import trend_policy as policy
 import backtest
 import market_data
 import portfolio
@@ -18,121 +18,46 @@ import strategies
 D = Decimal
 ZERO = D(0)
 ONE = D(1)
-COMBINED_HISTORY = 250
+COMBINED_HISTORY = policy.HISTORY
 DEFAULT_TRAIN = 126
 DEFAULT_TEST = 21
 DEFAULT_HOLDOUT = 126
 DEFAULT_LOOKBACK = 756
 
 
-def _decimal_param(params, name, low, high):
-    value = D(pit.number(params[name], signed=True))
-    if not D(str(low)) <= value <= D(str(high)):
-        raise ValueError(f"{name} 超出允许范围")
-    return value
-
-
 class TrendReviewPriceOnly(strategies.Strategy):
-    """State-aware price-only mapping of trend-review-v1 scenarios."""
+    """Adapter between the common policy and the portfolio signal contract."""
 
     history_length = COMBINED_HISTORY
+    policy_sources = policy.SOURCES
+    policy_version = policy.VERSION
+    policy_scope = 'price_only'
+    raw_price_only = True
 
     def __init__(self, params):
         required = {'sma_lookback', 'dual_fast', 'dual_slow', 'momentum_lookback',
                     'rsi_period', 'rsi_max', 'reduce_exposure'}
-        allowed = required | {'reduce_mode', 'reduce_target_exposure'}
-        if (not isinstance(params, dict) or not required.issubset(params)
-                or params.keys() - allowed):
+        allowed = required | {'reduce_mode', 'reduce_target_exposure', 'max_exposure'}
+        if not isinstance(params, dict) or not required <= params.keys() <= allowed:
             raise ValueError('trend_review_price_only 参数字段无效')
-
-        for key in ('sma_lookback', 'dual_fast', 'dual_slow', 'momentum_lookback', 'rsi_period'):
-            if type(params[key]) is not int or not 2 <= params[key] <= 250:
-                raise ValueError(f'{key} 须为 2–250 的整数')
-        if params['dual_fast'] >= params['dual_slow']:
-            raise ValueError('dual_fast 必须小于 dual_slow')
-        if max(params['sma_lookback'], params['dual_slow'],
-               params['momentum_lookback'] + 1, params['rsi_period'] + 1) > self.history_length:
-            raise ValueError('趋势或 RSI 窗口超过最大历史长度')
-        self.sma_lookback = params['sma_lookback']
-        self.dual_fast = params['dual_fast']
-        self.dual_slow = params['dual_slow']
-        self.momentum_lookback = params['momentum_lookback']
-        self.rsi_period = params['rsi_period']
-        self.rsi_max = _decimal_param(params, 'rsi_max', 1, 100)
-        self.reduce_exposure = _decimal_param(params, 'reduce_exposure', 0, 1)
-        self.reduce_mode = params.get('reduce_mode', 'legacy_half')
-        if self.reduce_mode not in ('legacy_half', 'transition_once', 'fixed_target'):
-            raise ValueError('reduce_mode 须为 legacy_half、transition_once 或 fixed_target')
-        self.reduce_target_exposure = _decimal_param(
-            {'reduce_target_exposure': params.get('reduce_target_exposure', '0.5')},
-            'reduce_target_exposure', 0, 1,
-        )
-        self._models = (
-            strategies.BUILTINS.create({'name': 'sma', 'params': {'lookback': self.sma_lookback}}),
-            strategies.BUILTINS.create({'name': 'dual_sma', 'params': {'fast': self.dual_fast, 'slow': self.dual_slow}}),
-            strategies.BUILTINS.create({'name': 'momentum', 'params': {'lookback': self.momentum_lookback}}),
-        )
-        self._vote_history_length = max(model.history_length for model in self._models)
-        if self.reduce_mode == 'transition_once' and self._vote_history_length >= self.history_length:
-            raise ValueError('transition_once 需要额外一日历史以确认前一日状态')
-
-    def _votes(self, ident, values, context):
-        """Use the canonical registered price strategies for one historical decision."""
-        votes = 0
-        for model in self._models:
-            history = {ident: tuple(values[-model.history_length:])}
-            model_context = strategies.DecisionContext(
-                context.market, context.day, context.decision_at, history
-            )
-            votes += model.generate(model_context)[ident].status == 'eligible'
-        return votes
+        self.config = policy.PolicyConfig(scope='price_only', **{'max_exposure': '1', **params})
+        if self.config.max_exposure is None:
+            raise ValueError('回放须有明确的 max_exposure')
+        self.models = self.config.models()
 
     def generate(self, context):
         if context.exposures is None:
             raise ValueError('trend_review_price_only 需要组合当前敞口上下文')
         output = {}
         for ident, values in context.history.items():
-            required = max(
-                self.sma_lookback, self.dual_slow, self.momentum_lookback + 1,
-                self.rsi_period + 1,
-                self._vote_history_length + (1 if self.reduce_mode == 'transition_once' else 0),
-            )
-            if len(values) < required:
+            current = context.exposures[ident]
+            if len(values) < self.config.required:
                 output[ident] = strategies.Signal(None, 'warming_up')
                 continue
-
-            votes = self._votes(ident, values, context)
-            rsi = analysis_signals.wilder_rsi(values[-self.history_length:], self.rsi_period)
-            current = context.exposures[ident]
-
-            if current <= ZERO:
-                if votes == 3 and rsi is not None and rsi < self.rsi_max:
-                    output[ident] = strategies.Signal(ONE, 'buy_price_rules_only')
-                else:
-                    output[ident] = strategies.Signal(ZERO, 'wait_price_rules')
-            elif votes == 0:
-                output[ident] = strategies.Signal(ZERO, 'sell_all')
-            elif votes == 1:
-                if self.reduce_mode == 'legacy_half':
-                    output[ident] = strategies.Signal(
-                        current * self.reduce_exposure, 'reduce_half'
-                    )
-                elif self.reduce_mode == 'transition_once':
-                    previous_votes = self._votes(ident, values[:-1], context)
-                    if previous_votes == 1:
-                        output[ident] = strategies.Signal(None, 'hold_weak_signal')
-                    else:
-                        output[ident] = strategies.Signal(
-                            current * self.reduce_exposure, 'reduce_on_weak_signal_entry'
-                        )
-                else:
-                    target = min(current, self.reduce_target_exposure)
-                    if target < current:
-                        output[ident] = strategies.Signal(target, 'reduce_to_fixed_target')
-                    else:
-                        output[ident] = strategies.Signal(None, 'hold_at_or_below_fixed_target')
-            else:
-                output[ident] = strategies.Signal(None, 'hold')
+            ctx = policy.price_context(self.config, ident, values, current, models=self.models)
+            decision = policy.evaluate_policy(self.config, ctx)
+            target = None if decision['selected'] == 'HOLD' else decision['target_exposure']
+            output[ident] = strategies.Signal(target, decision['status'])
         return output
 
 
@@ -156,24 +81,29 @@ class BuyAndHold(strategies.Strategy):
         }
 
 
-def registry():
-    result = strategies.StrategyRegistry()
+def register_strategies(result):
     result.register('trend_review_price_only', TrendReviewPriceOnly)
     result.register('buy_and_hold', BuyAndHold)
+
+
+def registry():
+    result = strategies.StrategyRegistry()
+    register_strategies(result)
     return result
 
 
 def evaluation_config(holdout_start, *, train_sessions=DEFAULT_TRAIN,
                       test_sessions=DEFAULT_TEST, objective='sharpe',
                       legacy_reduce_factor='0.5', transition_reduce_factor='0.5',
-                      fixed_target_exposure='0.5'):
+                      fixed_target_exposure='0.5', rsi_period=14, rsi_max='75', max_exposure='1'):
     common = {
         'sma_lookback': 20,
         'dual_fast': 5,
         'dual_slow': 20,
         'momentum_lookback': 20,
-        'rsi_period': 14,
-        'rsi_max': '75',
+        'rsi_period': rsi_period,
+        'rsi_max': str(rsi_max),
+        'max_exposure': str(max_exposure),
     }
     return {
         'schema_version': 1,
@@ -285,7 +215,7 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
                      sell_fee_bps='0', min_fee='0', slippage_bps='5',
                      capital='100000', legacy_reduce_factor='0.5',
                      transition_reduce_factor='0.5', fixed_target_exposure='0.5',
-                     schedule=None):
+                     rsi_period=14, rsi_max='75', max_exposure='1', schedule=None):
     if not 2 <= train_sessions <= 1000 or not 2 <= test_sessions <= 250:
         raise ValueError('训练窗口须为 2–1000 日，验证窗口须为 2–250 日')
     if not 2 <= holdout_sessions <= 1000:
@@ -308,7 +238,8 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
         holdout_start, train_sessions=train_sessions, test_sessions=test_sessions,
         objective=objective, legacy_reduce_factor=legacy_reduce_factor,
         transition_reduce_factor=transition_reduce_factor,
-        fixed_target_exposure=fixed_target_exposure,
+        fixed_target_exposure=fixed_target_exposure, rsi_period=rsi_period,
+        rsi_max=rsi_max, max_exposure=max_exposure,
     )
     result = portfolio_evaluation.evaluate(snap, config, registry=registry())
     input_info = {
@@ -328,11 +259,11 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
     }
     assumptions = {
         'scope': 'price_only',
-        'position_cap': '100% of NAV; zero-cap and over-cap scenarios are not varied in V1',
+        'position_cap': str(max_exposure),
         'listing': 'current MU symbol mapping is assumed valid throughout the sample',
         'combined_rule': 'trend-review-v1 price gates only; earnings calendar/date, EPS, forward PE, revenue/EPS growth, gross margin and historical PE rank are not evaluated',
-        'entry': 'flat: BUY only when all three trend votes pass and RSI14 < 75; otherwise WAIT',
-        'held': 'zero votes SELL; one vote applies the configured reduction mode; two or three votes HOLD',
+        'entry': f'flat: BUY requires three trend votes, RSI{rsi_period} < {rsi_max} and a positive cap',
+        'held': 'zero cap or zero votes SELL; one vote applies the configured reduction mode; otherwise HOLD subject to cap',
         'reduction_modes': {
             'legacy_half': {
                 'factor': str(legacy_reduce_factor),
@@ -360,6 +291,8 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
         'symbol': symbol,
         'input': input_info,
         'assumptions': assumptions,
+        'policies': {c['id']: TrendReviewPriceOnly(c['params']).config.metadata()
+                     for c in config['candidates'] if c['name'] == 'trend_review_price_only'},
         'config': config,
         'snapshot_sha256': snap['snapshot_sha256'],
         'evaluation': result,
@@ -399,6 +332,8 @@ def render_markdown(report):
         f"- 滚动验证：{len(book['walk_forward'])} 折；训练 {report['config']['validation']['train_sessions']} 日，验证 {report['config']['validation']['test_sessions']} 日。",
         f"- 参数选择目标：{report['config']['validation']['objective']}；每折独立空仓、独立初始资金。",
         "- Sharpe：日净值收益均值 / 样本标准差 × √252，无风险利率按 0 处理。",
+        f"- 策略 {policy.VERSION} · price_only · 最大敞口 {report['assumptions']['position_cap']} · "
+        f"源码 {evaluation['engine']['source_sha256']['trend_policy.py']}",
         f"- 结果指纹：{report['report_sha256']}",
         '',
         '## 最终独立保留期',
@@ -467,6 +402,7 @@ def render_html(report):
     html = portfolio_evaluation_report.render(report['evaluation'])
     notice = (
         '<section><h2>MU 价格规则研究边界</h2>'
+        f"<p>{policy.VERSION} · price_only · 源码 {report['evaluation']['engine']['source_sha256']['trend_policy.py']}</p>"
         '<p>本报告只验证 trend-review-v1 的价格条件。没有使用历史财务数据，也没有加载拆股/分红公司行动；'
         '日线可用时点按交易所收盘假设，收益为价格收益，不代表完整基本面策略或实盘结果。</p>'
         '<p>单股基础权重为净值的 100%。报告对照 Legacy 连续减仓、Transition Once 状态转换减仓和 Fixed Target 固定目标敞口三种规则；固定目标采用 reduce-only 约束，不会增加低于目标的现有仓位。</p>'
@@ -514,7 +450,8 @@ def run(args, *, now=None):
         min_fee=args.min_fee, slippage_bps=args.slippage_bps, capital=args.capital,
         legacy_reduce_factor=args.legacy_reduce_factor,
         transition_reduce_factor=args.transition_reduce_factor,
-        fixed_target_exposure=args.fixed_target_exposure,
+        fixed_target_exposure=args.fixed_target_exposure, rsi_period=args.rsi_period,
+        rsi_max=args.rsi_max, max_exposure=args.max_exposure,
     )
     paths = [Path(args.snapshot_output), Path(args.output), Path(args.report), Path(args.html_report)]
     resolved = [path.expanduser().resolve() for path in paths]
@@ -544,6 +481,9 @@ def add_parser(commands):
     parser.add_argument('--holdout-start', help='显式指定最终保留期首个本地交易日')
     parser.add_argument('--lookback-sessions', type=int, default=DEFAULT_LOOKBACK)
     parser.add_argument('--objective', choices=('sharpe', 'total_return'), default='sharpe')
+    parser.add_argument('--rsi-period', type=int, default=14)
+    parser.add_argument('--rsi-max', default='75')
+    parser.add_argument('--max-exposure', default='1', help='组合规则最大敞口，0–1，不改变对照策略')
     parser.add_argument('--legacy-reduce-factor', default='0.5',
                         help='Legacy 每次一票信号时乘以当前敞口的比例（0–1）')
     parser.add_argument('--transition-reduce-factor', default='0.5',

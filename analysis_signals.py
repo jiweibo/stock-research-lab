@@ -79,18 +79,18 @@ def indicators(closes, highs=None, lows=None):
     )
 
 
+def vote_row(symbol, day, closes, models):
+    row = {}
+    for name, model in models.items():
+        window = tuple(closes[-model.history_length:])
+        context = strategies.DecisionContext(symbol[:2], day, '', {symbol: window})
+        row[name] = model.generate(context)[symbol].status
+    return row
+
+
 def signals(symbol, days, closes):
-    """Use the registered implementations with each model's exact trailing window."""
-    history = []
-    for i, day in enumerate(days):
-        row = {}
-        for name, model in MODELS.items():
-            window = tuple(closes[max(0, i + 1 - model.history_length):i+1])
-            # Close-only inputs carry no historical publication timestamps.
-            context = strategies.DecisionContext(symbol[:2], day, '', {symbol: window})
-            row[name] = model.generate(context)[symbol].status
-        history.append(row)
-    return history
+    return [vote_row(symbol, day, closes[max(0, i - WARMUP):i+1], MODELS)
+            for i, day in enumerate(days)]
 
 
 def replay(symbol, days, closes, history):
