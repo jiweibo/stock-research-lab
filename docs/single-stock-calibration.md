@@ -4,6 +4,8 @@ This command calibrates the MU single-stock rules with the rolling validation an
 
 ## Data requirements
 
+See [local MU collection and independent validation](mu-history.md) for the 756-session data gate. Only import a dataset after a full PASS. A successful research run alone does not certify source quality.
+
 The default experiment uses:
 
 - 250 observations of common warm-up history (the combined rule needs RSI14 and the three default trend tests). Transition Once derives the previous session's vote state from the same trailing price history; it does not keep mutable state between replay calls.
