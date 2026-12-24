@@ -164,7 +164,11 @@ def simulate(snap, market, cfg, *, registry=strategies.BUILTINS, inputs=None, st
     # change a strict SMA comparison at equality. Never silently ignore actions.
     history_column = 2
     if getattr(strategy, 'raw_price_only', False):
-        if any(events for feed in feeds.values() for events in feed[3].values()):
+        # A mismatched action_source must not conceal an event in the frozen data.
+        in_window = any(e['instrument_id'] in feeds
+                        and calendar[0]['day'] <= e['effective_day'] <= calendar[-1]['day']
+                        for e in snap['dataset']['actions'])
+        if in_window or any(events for feed in feeds.values() for events in feed[3].values()):
             raise ValueError('仅原始价格策略不支持含公司行动的回放')
         history_column = 1
     c = bt.config(SimpleNamespace(**{**cfg,'lookback':2,'lot':None}), market)

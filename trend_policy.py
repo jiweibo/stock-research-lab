@@ -157,16 +157,24 @@ def _evaluate(cfg, ctx):
             status, reason = 'hold_weak_signal', '连续一票，未再次进入弱信号状态'
         elif cfg.reduce_mode == 'fixed_target':
             limit = D(cfg.reduce_target_exposure)
-            if current is not None and current <= limit:
+            if limit == ZERO:
+                held, status, target = 'SELL', 'sell_all', ZERO
+                reason += '，固定目标为零'
+            elif current is not None and current <= limit:
                 status, reason = 'hold_at_or_below_fixed_target', '当前仓位已不高于固定目标'
             else:
                 held, status, target = 'REDUCE', 'reduce_to_fixed_target', limit
                 reason += '，按固定目标限制仓位'
+        elif D(cfg.reduce_exposure) == ZERO:
+            held, status, target = 'SELL', 'sell_all', ZERO
+            reason += '，配置保留比例为零'
         elif D(cfg.reduce_exposure) == ONE:
             reason += '，配置保留全部仓位'
         else:
             held = 'REDUCE'
-            status = 'reduce_half' if cfg.reduce_mode == 'legacy_half' else 'reduce_on_weak_signal_entry'
+            status = 'reduce_on_weak_signal_entry'
+            if cfg.reduce_mode == 'legacy_half':
+                status = 'reduce_half' if D(cfg.reduce_exposure) == D('0.5') else 'reduce_by_factor'
             target = current * D(cfg.reduce_exposure) if current is not None else None
             reason += f'，保留原仓位的 {D(cfg.reduce_exposure) * 100:g}%'
     if current and cap is not None and target > cap:
