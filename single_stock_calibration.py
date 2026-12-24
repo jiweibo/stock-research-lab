@@ -1,14 +1,13 @@
 """Walk-forward calibration of the MU trend-review price rules; offline and read-only."""
 import json
-from datetime import date, datetime, timezone
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import analysis_data as analysis_data
 import trend_policy as policy
 import backtest
-import market_data
+import research_admission as admission
 import portfolio
 import portfolio_evaluation
 import portfolio_evaluation_report
@@ -61,6 +60,14 @@ class TrendReviewPriceOnly(strategies.Strategy):
         return output
 
 
+class TrendReviewTotalReturn(TrendReviewPriceOnly):
+    """Same policy on the PIT total-return index. Trades still use raw closes."""
+
+    raw_price_only = False
+    policy_scope = 'total_return_signals'
+    require_action_source = True
+
+
 class BuyAndHold(strategies.Strategy):
     """Buy once on the first eligible decision and retain the position."""
 
@@ -83,6 +90,7 @@ class BuyAndHold(strategies.Strategy):
 
 def register_strategies(result):
     result.register('trend_review_price_only', TrendReviewPriceOnly)
+    result.register('trend_review_total_return', TrendReviewTotalReturn)
     result.register('buy_and_hold', BuyAndHold)
 
 
@@ -95,7 +103,9 @@ def registry():
 def evaluation_config(holdout_start, *, train_sessions=DEFAULT_TRAIN,
                       test_sessions=DEFAULT_TEST, objective='sharpe',
                       legacy_reduce_factor='0.5', transition_reduce_factor='0.5',
-                      fixed_target_exposure='0.5', rsi_period=14, rsi_max='75', max_exposure='1'):
+                      fixed_target_exposure='0.5', rsi_period=14, rsi_max='75', max_exposure='1',
+                      total_return=False):
+    trend = 'trend_review_total_return' if total_return else 'trend_review_price_only'
     common = {
         'sma_lookback': 20,
         'dual_fast': 5,
@@ -110,8 +120,8 @@ def evaluation_config(holdout_start, *, train_sessions=DEFAULT_TRAIN,
         'markets': ['US'],
         'candidates': [
             {
-                'id': 'trend-review-v1-price-only',
-                'name': 'trend_review_price_only',
+                'id': 'trend-review-v1-total-return' if total_return else 'trend-review-v1-price-only',
+                'name': trend,
                 'params': {
                     **common,
                     'reduce_mode': 'legacy_half',
@@ -120,7 +130,7 @@ def evaluation_config(holdout_start, *, train_sessions=DEFAULT_TRAIN,
             },
             {
                 'id': 'trend-review-v1-transition-once',
-                'name': 'trend_review_price_only',
+                'name': trend,
                 'params': {
                     **common,
                     'reduce_mode': 'transition_once',
@@ -129,7 +139,7 @@ def evaluation_config(holdout_start, *, train_sessions=DEFAULT_TRAIN,
             },
             {
                 'id': 'trend-review-v1-fixed-target',
-                'name': 'trend_review_price_only',
+                'name': trend,
                 'params': {
                     **common,
                     'reduce_mode': 'fixed_target',
@@ -152,7 +162,18 @@ def evaluation_config(holdout_start, *, train_sessions=DEFAULT_TRAIN,
         },
     }
 
-def build_snapshot(symbol, days, closes, source, *, fee_bps='5', sell_fee_bps='0',
+def _synthetic_evidence(source):
+    if source != 'synthetic':
+        raise ValueError('直接传入价格仅限 synthetic，正式校准必须核验准入指纹')
+    return dict(mode='synthetic', policy='test_only', admission_sha256=None, executable=False)
+
+
+def build_snapshot(symbol, days, closes, source, **kwargs):
+    """Compatibility helper for in-memory synthetic tests only."""
+    return _build_snapshot(symbol, days, closes, source, _synthetic_evidence(source), **kwargs)
+
+
+def _build_snapshot(symbol, days, closes, source, evidence, *, fee_bps='5', sell_fee_bps='0',
                    min_fee='0', slippage_bps='5', capital='100000', schedule=None):
     """Build a price-only PIT snapshot; availability is conservatively assumed at close."""
     if symbol != 'US:MU':
@@ -166,7 +187,8 @@ def build_snapshot(symbol, days, closes, source, *, fee_bps='5', sell_fee_bps='0
     if [tick['day'] for tick in ticks] != days:
         raise ValueError('MU 日线与交易日历不一致；拒绝填补或跳过缺失交易日')
     listing_source = 'mu-listing-assumption'
-    action_source = 'mu-actions-unavailable'
+    # Bind the action audit to the existing snapshot and evaluation hashes.
+    action_source = evidence['admission_sha256'] or 'synthetic-no-actions'
     dataset = {
         'schema_version': 1,
         'instruments': [instrument],
@@ -183,7 +205,8 @@ def build_snapshot(symbol, days, closes, source, *, fee_bps='5', sell_fee_bps='0
             for day, close, tick in zip(days, closes, ticks)
         ],
         'facts': [],
-        'actions': [],
+        'actions': [dict(event, source=action_source) for event in evidence.get('events', [])
+                    if days[0] <= event['effective_day'] <= days[-1]],
     }
     plan = {
         'start': days[0],
@@ -209,7 +232,12 @@ def build_snapshot(symbol, days, closes, source, *, fee_bps='5', sell_fee_bps='0
     return portfolio.freeze(dataset, plan, schedule=lambda *_: (ticks, calendar_label))
 
 
-def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRAIN,
+def calibrate_prices(symbol, days, closes, source, **kwargs):
+    """In-memory prices never acquire formal provenance."""
+    return _calibrate(symbol, days, closes, source, _synthetic_evidence(source), **kwargs)
+
+
+def _calibrate(symbol, days, closes, source, evidence, *, train_sessions=DEFAULT_TRAIN,
                      test_sessions=DEFAULT_TEST, holdout_sessions=DEFAULT_HOLDOUT,
                      holdout_start=None, objective='sharpe', fee_bps='5',
                      sell_fee_bps='0', min_fee='0', slippage_bps='5',
@@ -230,18 +258,20 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
     pit.day(holdout_start)
     if holdout_start not in days:
         raise ValueError('holdout_start 必须是 MU 本地交易日')
-    snap = build_snapshot(
-        symbol, days, closes, source, fee_bps=fee_bps, sell_fee_bps=sell_fee_bps,
+    snap = _build_snapshot(
+        symbol, days, closes, source, evidence, fee_bps=fee_bps, sell_fee_bps=sell_fee_bps,
         min_fee=min_fee, slippage_bps=slippage_bps, capital=capital, schedule=schedule,
     )
+    total_return = evidence['policy'] == 'total_return_v1'
     config = evaluation_config(
         holdout_start, train_sessions=train_sessions, test_sessions=test_sessions,
         objective=objective, legacy_reduce_factor=legacy_reduce_factor,
         transition_reduce_factor=transition_reduce_factor,
         fixed_target_exposure=fixed_target_exposure, rsi_period=rsi_period,
-        rsi_max=rsi_max, max_exposure=max_exposure,
+        rsi_max=rsi_max, max_exposure=max_exposure, total_return=total_return,
     )
-    result = portfolio_evaluation.evaluate(snap, config, registry=registry())
+    strategies_by_name = registry()
+    result = portfolio_evaluation.evaluate(snap, config, registry=strategies_by_name)
     input_info = {
         'symbol': symbol,
         'source': source,
@@ -254,8 +284,12 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
         'calendar': snap['clocks']['US']['calendar'],
         'price_availability': 'assumed_at_exchange_close; source publication timestamps and revisions are not retained',
         'fundamentals': 'not_available_point_in_time; no current facts were backfilled',
-        'corporate_actions': 'not_loaded; dividends and split adjustments are excluded',
-        'synthetic': source == 'synthetic',
+        'corporate_actions': ('synthetic; no action evidence' if source == 'synthetic' else
+                              'PIT total-return index; cash dividends and split quantities in ledger' if total_return else
+                              'independently cross-checked; no events in the calibration window'),
+        'signal_basis': 'pit_total_return_index' if total_return else 'raw_close',
+        'synthetic': evidence['mode'] == 'synthetic',
+        'admission': evidence,
     }
     assumptions = {
         'scope': 'price_only',
@@ -291,8 +325,8 @@ def calibrate_prices(symbol, days, closes, source, *, train_sessions=DEFAULT_TRA
         'symbol': symbol,
         'input': input_info,
         'assumptions': assumptions,
-        'policies': {c['id']: TrendReviewPriceOnly(c['params']).config.metadata()
-                     for c in config['candidates'] if c['name'] == 'trend_review_price_only'},
+        'policies': {c['id']: strategies_by_name.create(dict(name=c['name'], params=c['params'])).config.metadata()
+                     for c in config['candidates'] if c['name'] in ('trend_review_price_only', 'trend_review_total_return')},
         'config': config,
         'snapshot_sha256': snap['snapshot_sha256'],
         'evaluation': result,
@@ -308,11 +342,29 @@ def _metric(value, multiplier=ONE, suffix=''):
     return f'{D(str(value)) * multiplier:.2f}{suffix}'
 
 
+def _admission_label(report):
+    evidence = report['input']['admission']
+    if evidence['mode'] == 'synthetic':
+        return 'SYNTHETIC · 合成测试，未获正式数据准入'
+    basis = '总收益指数信号、原价成交' if evidence['policy'] == 'total_return_v1' else '原始收盘价信号'
+    return (f"正式研究 · {basis} · 窗口内公司行动 {evidence['window_events']} 次 · "
+            f"准入 SHA-256 {evidence['admission_sha256']}")
+
+
+def _accounting(report):
+    if report['input']['signal_basis'] == 'pit_total_return_index':
+        return ('信号使用逐日总收益指数。成交和持仓估值使用原始收盘价。除息日确认应收，'
+                '派息日转入现金，拆股调整持股数量。未扣股息税，未假设自动再投资。')
+    return '仅计算价格收益，正式原价模式要求窗口内没有拆股和分红。'
+
+
 def render_markdown(report):
     evaluation = report['evaluation']
     book = evaluation['books']['US']
     holdout = book['holdout']
     rows = [
+        ('trend-review-v1-total-return', '总收益指数（连续减半 / Legacy 对照）')
+        if report['input']['signal_basis'] == 'pit_total_return_index' else
         ('trend-review-v1-price-only', 'trend-review-v1-price-only（连续减半 / Legacy 对照）'),
         ('trend-review-v1-transition-once', 'Transition Once（状态转换时减仓一次）'),
         ('trend-review-v1-fixed-target', 'Fixed Target（固定目标仓位上限）'),
@@ -327,6 +379,7 @@ def render_markdown(report):
         '',
         '**研究范围：价格规则样本外校准；非投资建议、非交易信号。**',
         '',
+        f"- {_admission_label(report)}",
         f"- 数据：{report['input']['source']} / 未复权收盘价，{report['input']['start']} 至 {report['input']['end']}，{report['input']['sessions']} 个交易日。",
         f"- 最终保留期：{holdout['evaluation']['start']} 至 {holdout['evaluation']['end']}（{holdout['evaluation']['sessions']} 个交易日）。",
         f"- 滚动验证：{len(book['walk_forward'])} 折；训练 {report['config']['validation']['train_sessions']} 日，验证 {report['config']['validation']['test_sessions']} 日。",
@@ -377,7 +430,7 @@ def render_markdown(report):
         '## 研究边界与局限',
         '',
         '- **没有时点财务数据。** 本次只验证趋势、RSI 和仓位状态转换。财报日期、EPS、Forward PE、营收/EPS 同比、毛利率和历史 PE 分位均未参与历史开仓筛选；不能据此声称完整财务版 trend-review-v1 已通过验证。',
-        '- **没有公司行动或历史上市状态输入。** 当前本地日线缓存不提供可追溯的历史拆股、分红及其公告时点；同时假设 MU 代码在整个样本期持续有效。本报告按价格收益处理，不计分红。发生公司行动或上市状态变化的区间应先补齐时点数据再评估。',
+        f'- **公司行动。** {_accounting(report)} 假设 MU 代码在样本期持续有效。未验证历史上市状态。',
         '- **价格可用时点是假设。** 本地 bars 表只有导入时间，没有原始供应方发布时间和修订版本；快照将收盘价视为收盘时已可用。它能避免同日收盘信号同日成交，但不能证明数据供应方历史版本。',
         '- **模拟成交。** 收盘后生成信号，下一交易日收盘模拟成交；手续费和滑点按配置计入。未建模真实盘口冲击、停牌、部分成交、税费差异或券商限制。',
         '- **减仓模式对照。** Legacy 每次一票信号都按当前敞口乘以配置系数；Transition Once 只在进入一票弱信号状态时减仓一次，并从前一交易日价格历史推导状态，不依赖可变的进程内状态；Fixed Target 将敞口限制到 min(当前敞口, 配置目标)，不会因目标高于当前敞口而加仓。',
@@ -403,8 +456,9 @@ def render_html(report):
     notice = (
         '<section><h2>MU 价格规则研究边界</h2>'
         f"<p>{policy.VERSION} · price_only · 源码 {report['evaluation']['engine']['source_sha256']['trend_policy.py']}</p>"
-        '<p>本报告只验证 trend-review-v1 的价格条件。没有使用历史财务数据，也没有加载拆股/分红公司行动；'
-        '日线可用时点按交易所收盘假设，收益为价格收益，不代表完整基本面策略或实盘结果。</p>'
+        f'<p>{_admission_label(report)}</p>'
+        f'<p>{_accounting(report)} 本报告只验证 trend-review-v1 的价格条件。没有使用历史财务数据。'
+        '日线可用时点按交易所收盘假设，不代表完整基本面策略或实盘结果。</p>'
         '<p>单股基础权重为净值的 100%。报告对照 Legacy 连续减仓、Transition Once 状态转换减仓和 Fixed Target 固定目标敞口三种规则；固定目标采用 reduce-only 约束，不会增加低于目标的现有仓位。</p>'
     )
     if report['input'].get('synthetic'):
@@ -412,38 +466,43 @@ def render_html(report):
     return html.replace('</header>', '</header>' + notice + '</section>', 1)
 
 
-def _load_mu(db, source, requested_sessions, now=None):
-    now = now or datetime.now(timezone.utc)
-    today = now.astimezone(ZoneInfo(market_data.MARKET_TZ['US'])).date()
-    sessions, calendar = market_data.expected_sessions('US:MU', None, requested_sessions, now=now)
-    if not sessions:
-        raise ValueError(f'无法取得 MU 交易日历：{calendar}')
-    window = analysis_data.local(Path(db), 'US:MU', source, sessions, today)
-    analysis_data.check_prices(window, sessions)
-    return window, calendar
+def _demo_window(count):
+    """Fictitious weekdays and prices. No clock, calendar package, files or DB."""
+    first = date(2010, 1, 4)
+    days = [(first + timedelta(days=i + 2 * (i // 5))).isoformat() for i in range(count)]
+    closes = [D(100) + D(i % 31) / 10 + D(i) / 100 for i in range(count)]
+
+    def schedule(*_):
+        return [dict(day=d, close_at=pit.time(d + 'T20:00:00Z'),
+                     decision_at=pit.time(d + 'T21:30:00Z')) for d in days], 'synthetic-weekdays'
+
+    return analysis_data.Window(days, closes), schedule
 
 
-def run(args, *, now=None):
+def run(args):
     symbol = analysis_data.ticker(args.symbol)
     if symbol != 'US:MU':
         raise ValueError('Single Stock Strategy Calibration V1 当前以 MU 为研究示例，仅接受 MU / US:MU')
-    source = pit.token(args.source or market_data.DEFAULT_SOURCE['US'])
-    if source == 'synthetic':
-        raise ValueError('MU 校准禁止使用合成行情；请导入真实的多年度未复权日线')
     if not (2 <= args.train_sessions <= 1000 and 2 <= args.test_sessions <= 250
             and 2 <= args.holdout_sessions <= 1000 and 2 <= args.lookback_sessions <= 3500):
         raise ValueError('校准窗口参数超出允许范围')
     minimum = (COMBINED_HISTORY - 1) + args.train_sessions + args.test_sessions + args.holdout_sessions + args.test_sessions
-    requested = max(args.lookback_sessions, minimum)
-    window, calendar = _load_mu(args.db, source, requested, now=now)
-    if len(window.days) < minimum:
-        raise ValueError(
-            f'MU 历史日线只有 {len(window.days)} 个交易日，至少需要 {minimum} 个；'
-            '请导入不少于约三年的未复权日线 CSV，不要用合成数据代替真实 MU'
-        )
+    if args.lookback_sessions < minimum:
+        raise ValueError(f'校准窗口不足，至少需要 {minimum} 个交易日')
+    if args.synthetic:
+        if args.source is not None or args.admission is not None or args.corporate_actions != 'raw':
+            raise ValueError('合成测试不能指定来源、正式准入记录或总收益模式')
+        source = 'synthetic'
+        window, schedule = _demo_window(args.lookback_sessions)
+        evidence = _synthetic_evidence(source)
+    else:
+        source = pit.token(args.source if args.source is not None else admission.SOURCE)
+        window, evidence = admission.load(args.db, args.admission, source, args.lookback_sessions,
+                                          args.corporate_actions)
+        schedule = None
     holdout_start = args.holdout_start
-    snap, report = calibrate_prices(
-        symbol, window.days, window.closes, source,
+    snap, report = _calibrate(
+        symbol, window.days, window.closes, source, evidence, schedule=schedule,
         train_sessions=args.train_sessions, test_sessions=args.test_sessions,
         holdout_sessions=args.holdout_sessions, holdout_start=holdout_start,
         objective=args.objective, fee_bps=args.fee_bps, sell_fee_bps=args.sell_fee_bps,
@@ -464,17 +523,22 @@ def run(args, *, now=None):
     backtest.atomic_write(paths[2], lambda file: file.write(render_markdown(report)))
     backtest.atomic_write(paths[3], lambda file: file.write(render_html(report)))
     book = report['evaluation']['books']['US']
+    print(_admission_label(report))
     print(f"MU {window.days[0]} 至 {window.days[-1]}：{len(window.days)} 个完整交易日")
     print(f"滚动验证 {len(book['walk_forward'])} 折；最终保留期 {book['holdout']['evaluation']['start']} 至 {book['holdout']['evaluation']['end']}")
     print(f"快照：{paths[0]}；评估：{paths[1]}；Markdown：{paths[2]}；HTML 图表报告：{paths[3]}")
     print(f"报告 SHA-256：{report['report_sha256']}")
-    print('仅价格规则校准；缺少时点财务和公司行动数据，不代表完整基本面策略已验证。未执行交易。')
+    print('仅价格规则校准；缺少时点财务数据，不代表完整基本面策略已验证。未执行交易。')
 
 
 def add_parser(commands):
     parser = commands.add_parser('calibrate', help='MU 单股组合规则校准：滚动验证与独立保留期')
     parser.add_argument('symbol', help='当前 V1 仅支持 MU / US:MU')
-    parser.add_argument('--source', help='本地未复权日线来源标签，默认 alpha-vantage')
+    parser.add_argument('--source', help='须匹配准入来源，默认 mu-tiingo-eod')
+    admission.add_action_mode(parser)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--admission', help='admit-mu 返回的准入 SHA-256，正式校准必填')
+    mode.add_argument('--synthetic', action='store_true', help='仅离线合成测试，不读取行情库')
     parser.add_argument('--train-sessions', type=int, default=DEFAULT_TRAIN)
     parser.add_argument('--test-sessions', type=int, default=DEFAULT_TEST)
     parser.add_argument('--holdout-sessions', type=int, default=DEFAULT_HOLDOUT)
