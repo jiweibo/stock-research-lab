@@ -164,9 +164,19 @@ def simulate(snap, market, cfg, *, registry=strategies.BUILTINS, inputs=None, st
     # change a strict SMA comparison at equality. Never silently ignore actions.
     history_column = 2
     if getattr(strategy, 'require_action_source', False):
-        if any(e['instrument_id'] in feeds and calendar[0]['day'] <= e['effective_day'] <= calendar[-1]['day']
-               and e['source'] != snap['spec']['action_source'] for e in snap['dataset']['actions']):
-            raise ValueError('总收益策略的公司行动来源不匹配')
+        # Reused inputs must carry the same events and economic terms as
+        # the frozen window. A development fold excludes the holdout.
+        expected = {}
+        for e in snap['dataset']['actions']:
+            ident, day = e['instrument_id'], e['effective_day']
+            if ident in cfg['weights'] and calendar[0]['day'] <= day <= calendar[-1]['day']:
+                if e['source'] != snap['spec']['action_source']:
+                    raise ValueError('总收益策略的公司行动来源不匹配')
+                expected.setdefault((ident, day), []).append(e)
+        loaded = {(ident, day): events for ident, feed in feeds.items()
+                  for day, events in feed[3].items() if events}
+        if loaded != expected:
+            raise ValueError('总收益策略的公司行动与冻结快照不一致')
     if getattr(strategy, 'raw_price_only', False):
         # A mismatched action_source must not conceal an event in the frozen data.
         in_window = any(e['instrument_id'] in feeds

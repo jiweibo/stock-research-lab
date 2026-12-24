@@ -190,34 +190,27 @@ class AdmissionTests(unittest.TestCase):
             self.assertIn('synthetic', path.read_text().lower())
         self.assertIsNone(pit.read(self.outputs[1])['input']['admission']['admission_sha256'])
 
-    def test_raw_policy_rejects_events_at_replay(self):
+    def test_total_return_rejects_cached_inputs_from_other_action_versions(self):
         window, schedule = calibration._demo_window(40)
         snap = calibration.build_snapshot(mu.SYMBOL, window.days, window.closes, 'synthetic',
                                           schedule=schedule)
         cfg = snap['spec']['books']['US']
-        candidate = calibration.evaluation_config(window.days[-1])['candidates'][0]
-        inputs = portfolio.load_book(snap, 'US', cfg)
-        inputs[1]['mu'][3][window.days[-1]].append(dict(kind='cash_dividend'))
-        strategy = {k: candidate[k] for k in ('name', 'params')}
-        with self.assertRaisesRegex(ValueError, '公司行动'):
-            portfolio.simulate(snap, 'US', dict(cfg, strategy=strategy),
-                               registry=calibration.registry(), inputs=inputs)
+        stale = portfolio.load_book(snap, 'US', cfg)
+        day = window.days[25]
+        event = dict(instrument_id='mu', source=snap['spec']['action_source'], id='d1',
+                     kind='cash_dividend', effective_day=day, pay_day=day, cash_per_share='0.1',
+                     available_at=pit.time(day + 'T19:00:00Z'))
+        def revised(cash):
+            data = dict(snap['dataset'], actions=[dict(event, cash_per_share=cash)])
+            return portfolio.freeze(data, snap['spec'], schedule=schedule)
 
-    def test_snapshot_cannot_hide_an_action_behind_another_source(self):
-        window, schedule = calibration._demo_window(40)
-        snap = calibration.build_snapshot(mu.SYMBOL, window.days, window.closes, 'synthetic',
-                                          schedule=schedule)
-        day = window.days[-1]
-        snap['dataset']['actions'].append(dict(instrument_id='mu', source='other', id='d1',
-            kind='cash_dividend', effective_day=day, pay_day=day, cash_per_share='0.1',
-            available_at=pit.time(day + 'T19:00:00Z')))
-        snap = portfolio.freeze(snap['dataset'], snap['spec'], schedule=schedule)
-        cfg = snap['spec']['books']['US']
-        candidate = calibration.evaluation_config(day)['candidates'][0]
+        frozen = revised('0.1')
+        candidate = calibration.evaluation_config(window.days[-1], total_return=True)['candidates'][0]
         strategy = {k: candidate[k] for k in ('name', 'params')}
-        with self.assertRaisesRegex(ValueError, '公司行动'):
-            portfolio.simulate(snap, 'US', dict(cfg, strategy=strategy),
-                               registry=portfolio.load_registry(['single_stock_calibration']))
+        for inputs in (stale, portfolio.load_book(revised('0.2'), 'US', cfg)):
+            with self.assertRaisesRegex(ValueError, '公司行动与冻结快照不一致'):
+                portfolio.simulate(frozen, 'US', dict(cfg, strategy=strategy),
+                                   registry=calibration.registry(), inputs=inputs)
 
     def timed_fixture(self, *, real=False, split=True):
         if real:

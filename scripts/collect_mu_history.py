@@ -135,7 +135,7 @@ def tiingo_request(start: str, end: str, token: str, *, opener=None):
     if len(payload) > 8_000_000:
         raise ValueError("Tiingo response exceeded 8 MB; no output was written")
     try:
-        records = json.loads(payload.decode("utf-8"), parse_float=Decimal)
+        records = json.loads(payload.decode("utf-8"), parse_float=Decimal, object_pairs_hook=_unique)
     except (UnicodeError, json.JSONDecodeError):
         raise ValueError("Tiingo returned invalid JSON; no output was written") from None
     if not isinstance(records, list):
@@ -151,7 +151,8 @@ def normalize_records(records, sessions):
         if not isinstance(record, dict) or not set(PRICE_FIELDS).issubset(record):
             raise ValueError(f"Tiingo row {index} is missing one of {', '.join(PRICE_FIELDS)}")
         raw_date = record["date"]
-        if not isinstance(raw_date, str) or len(raw_date) < 10:
+        if not isinstance(raw_date, str) or not re.fullmatch(
+                r"\d{4}-\d{2}-\d{2}(?:T00:00:00(?:\.0+)?(?:Z|\+00:00))?", raw_date):
             raise ValueError(f"Tiingo row {index} has an invalid date")
         day = iso_date(raw_date[:10])
         if day < sessions[0] or day > sessions[-1]:
@@ -338,7 +339,7 @@ def _read_actions(data, *, timed=False):
 def _unique(pairs):
     obj = dict(pairs)
     if len(obj) != len(pairs):
-        raise ValueError("Duplicate manifest field")
+        raise ValueError("Duplicate JSON field")
     return obj
 
 
@@ -377,17 +378,21 @@ def validate_dataset(args, *, timed_actions=False):
         missing = sorted(set(sessions) - set(days))
         off_calendar = sorted(set(days) - set(sessions))
         raise ValueError(f"Trading-session mismatch; missing={missing[:8]}, off_calendar={off_calendar[:8]}")
+    for field in ("actual_sessions", "dividend_event_count", "split_event_count"):
+        if type(manifest.get(field)) is not int:
+            raise ValueError(f"Manifest {field} must be an integer")
     if manifest.get("actual_sessions") != len(rows):
         raise ValueError("Manifest actual_sessions does not match CSV")
     action_rows = manifest.get("actions")
     if not isinstance(action_rows, list):
         raise ValueError("Manifest has no corporate-action event list")
     actions = {}
+    session_days = set(days)
     for item in action_rows:
         if not isinstance(item, dict):
             raise ValueError("Manifest action entries must be JSON objects")
         day = iso_date(item.get("date"), "manifest action date")
-        if day not in set(days) or day in actions:
+        if day not in session_days or day in actions:
             raise ValueError(f"Action date outside data range or duplicated: {day}")
         dividend = decimal_value(item.get("dividend"), f"{day}.dividend", nonnegative=True)
         split_factor = decimal_value(item.get("split_factor"), f"{day}.split_factor", positive=True)

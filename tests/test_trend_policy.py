@@ -47,6 +47,21 @@ class TrendPolicyTests(unittest.TestCase):
             policy.evaluate_policy(policy.PolicyConfig(reduce_mode='transition_once'),
                                    policy.PolicyContext(1, None, D(50), D('0.4')))
 
+    def test_reduction_status_agrees_with_quantity(self):
+        ctx = policy.PolicyContext(1, 2, D(50), D('0.8'))
+        for mode in policy.MODES:
+            cfg = policy.PolicyConfig(scope='price_only', reduce_mode=mode,
+                                      reduce_exposure='0', reduce_target_exposure='0')
+            result = policy.evaluate_policy(cfg, ctx)
+            self.assertEqual((result['selected'], result['status'], result['target_exposure']),
+                             ('SELL', 'sell_all', D(0)))
+        cfg = policy.PolicyConfig(scope='price_only', reduce_exposure='0.25')
+        result = policy.evaluate_policy(cfg, ctx)
+        self.assertEqual((result['status'], result['target_exposure']), ('reduce_by_factor', D('0.2')))
+        repeated = policy.PolicyContext(1, 1, D(50), D('0.8'))
+        cfg = policy.PolicyConfig(scope='price_only', reduce_mode='transition_once', reduce_exposure='0')
+        self.assertEqual(policy.evaluate_policy(cfg, repeated)['selected'], 'HOLD')
+
     def test_same_wilder_seed_and_no_price_before_trailing_window(self):
         prices = [D(100 + (i % 7)) for i in range(250)]
         cfg = policy.PolicyConfig(scope='price_only', rsi_period=200)
@@ -99,6 +114,14 @@ class TrendPolicyTests(unittest.TestCase):
         metadata = portfolio.engine_metadata([spec], registry=registry)
         self.assertIn('trend_policy.py', metadata['source_sha256'])
         self.assertNotIn('trend_policy.py', portfolio.engine_metadata([cfg['strategy']])['source_sha256'])
+        # A source mismatch must not hide a corporate action in the frozen window.
+        alternate = dict(instrument_id='mu', source='other', id='d1', kind='cash_dividend',
+                         effective_day=days[-1], pay_day=days[-1], cash_per_share='0.1',
+                         available_at=pit.time(days[-1] + 'T19:00:00Z'))
+        revised = portfolio.freeze(dict(snap['dataset'], actions=[alternate]), snap['spec'],
+                                   schedule=fake_schedule(days))
+        with self.assertRaisesRegex(ValueError, '公司行动'):
+            portfolio.simulate(revised, 'US', dict(cfg, strategy=spec), registry=registry)
         inputs[1]['mu'][3][days[-1]].append({'kind': 'split'})
         with self.assertRaisesRegex(ValueError, '公司行动'):
             portfolio.simulate(snap, 'US', dict(cfg, strategy=spec), registry=registry, inputs=inputs)
