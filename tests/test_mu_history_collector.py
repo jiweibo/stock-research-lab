@@ -25,6 +25,19 @@ class NormalizeTests(unittest.TestCase):
             ]
         ]
 
+    def test_rejects_ambiguous_vendor_fields_and_dates(self):
+        for key in ("close", "splitFactor"):
+            payload = ('[{"%s":1,"%s":2}]' % (key, key)).encode()
+            with patch.object(mu, "build_opener") as opener:
+                opener.return_value.open.return_value = io.BytesIO(payload)
+                with self.assertRaisesRegex(ValueError, "Duplicate"):
+                    mu.tiingo_request(self.sessions[0], self.sessions[-1], "fixture")
+        for suffix in ("garbage", "T23:30:00-05:00"):
+            rows = [dict(r) for r in self.records]
+            rows[0]["date"] = self.sessions[0] + suffix
+            with self.assertRaisesRegex(ValueError, "invalid date"):
+                mu.normalize_records(rows, self.sessions)
+
     def test_uses_raw_close_and_records_dividend(self):
         rows, actions = mu.normalize_records(self.records, self.sessions)
         self.assertEqual([r["close"] for r in rows], ["100", "101", "102"])
@@ -136,6 +149,19 @@ class DatasetValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "35%"):
             mu.validate(Namespace(csv=self.csv_path, manifest=self.manifest_path,
                                   min_sessions=10, actions_reference=None))
+
+    @patch.object(mu, "expected_sessions_between")
+    def test_rejects_duplicate_manifest_fields_and_boolean_counts(self, calendar):
+        calendar.return_value = (self.sessions, "test calendar")
+        args = Namespace(csv=self.csv_path, manifest=self.manifest_path, min_sessions=10,
+                         actions_reference=None)
+        original = self.manifest_path.read_text()
+        self.manifest_path.write_text('{"price_field":"adjClose",' + original[1:])
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            mu.validate(args)
+        self.manifest_path.write_text(json.dumps(dict(json.loads(original), split_event_count=False)))
+        with self.assertRaisesRegex(ValueError, "integer"):
+            mu.validate(args)
 
     def test_price_precision_must_fit_calibration(self):
         for value in ("0.0000000000001", "1e1000", "999999999999.0000000000001"):
