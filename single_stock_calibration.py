@@ -479,7 +479,8 @@ def _demo_window(count):
     return analysis_data.Window(days, closes), schedule
 
 
-def run(args):
+def compute(args):
+    """Shared offline CLI/Web entry point. Verify inputs before any evaluation."""
     symbol = analysis_data.ticker(args.symbol)
     if symbol != 'US:MU':
         raise ValueError('Single Stock Strategy Calibration V1 当前以 MU 为研究示例，仅接受 MU / US:MU')
@@ -501,7 +502,7 @@ def run(args):
                                           args.corporate_actions)
         schedule = None
     holdout_start = args.holdout_start
-    snap, report = _calibrate(
+    return _calibrate(
         symbol, window.days, window.closes, source, evidence, schedule=schedule,
         train_sessions=args.train_sessions, test_sessions=args.test_sessions,
         holdout_sessions=args.holdout_sessions, holdout_start=holdout_start,
@@ -512,6 +513,10 @@ def run(args):
         fixed_target_exposure=args.fixed_target_exposure, rsi_period=args.rsi_period,
         rsi_max=args.rsi_max, max_exposure=args.max_exposure,
     )
+
+
+def run(args):
+    snap, report = compute(args)
     paths = [Path(args.snapshot_output), Path(args.output), Path(args.report), Path(args.html_report)]
     resolved = [path.expanduser().resolve() for path in paths]
     if len(set(resolved)) != len(resolved):
@@ -524,7 +529,8 @@ def run(args):
     backtest.atomic_write(paths[3], lambda file: file.write(render_html(report)))
     book = report['evaluation']['books']['US']
     print(_admission_label(report))
-    print(f"MU {window.days[0]} 至 {window.days[-1]}：{len(window.days)} 个完整交易日")
+    data = report['input']
+    print(f"MU {data['start']} 至 {data['end']}：{data['sessions']} 个完整交易日")
     print(f"滚动验证 {len(book['walk_forward'])} 折；最终保留期 {book['holdout']['evaluation']['start']} 至 {book['holdout']['evaluation']['end']}")
     print(f"快照：{paths[0]}；评估：{paths[1]}；Markdown：{paths[2]}；HTML 图表报告：{paths[3]}")
     print(f"报告 SHA-256：{report['report_sha256']}")

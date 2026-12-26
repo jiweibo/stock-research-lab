@@ -21,6 +21,7 @@ import research_data as pit
 import strategies
 import stock_analysis
 from analysis_signals import DEFAULTS
+from webapp.calibration import router as calibration_router
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, StrictFloat, StrictInt, StrictStr
@@ -33,6 +34,8 @@ app = FastAPI(
     version=VERSION,
     description="Local-only research API. No broker order endpoints are exposed.",
 )
+
+app.include_router(calibration_router)
 
 
 class AnalysisRequest(BaseModel, extra="forbid"):

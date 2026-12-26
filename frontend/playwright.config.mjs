@@ -13,7 +13,7 @@ export default defineConfig({
     { name: "webkit", use: { browserName: "webkit" } },
   ],
   webServer: {
-    command: "python -m uvicorn webapp.api:app --app-dir .. --host 127.0.0.1 --port 18763",
+    command: "python ../tests/web_calibration_fixture.py",
     url: baseURL + "/api/health",
   },
 });

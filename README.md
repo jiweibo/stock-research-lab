@@ -311,6 +311,8 @@ python3 -S stocklab.py portfolio verify-run --snapshot my-portfolio.snapshot.jso
 
 ### Single Stock Strategy Calibration V1
 
+在 Web Console 打开 **单股校准**，选择已准入批次并粘贴独立保存的指纹，或单独运行合成演示。可逐折比较策略与最终保留期，导出 JSON、Markdown 和 HTML。[启动与使用说明](docs/web-console.md#single-stock-calibration)。
+
 基于单股分析的 trend-review-v1 价格规则，比较组合规则、单项策略与 Buy & Hold。复用滚动训练/验证和独立保留期，报告收益、回撤、Sharpe、换手率及交易成本，并生成 Markdown 与带净值曲线的 HTML 报告。正式校准须先执行 `admit-mu`，并传入准入指纹。参见[研究数据准入与合成测试](docs/research-data-admission.md)。MU 示例、历史数据要求和财务数据局限见[单股策略校准指南](docs/single-stock-calibration.md)。
 
 ## v0.12：离线订单管理、风控和对账

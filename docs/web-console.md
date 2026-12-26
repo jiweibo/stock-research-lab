@@ -27,6 +27,38 @@ queries, configure `STOCKLAB_AV_KEY` privately and start the local server with
 There is no automatic refresh or broker connection. See the
 [single-stock guide](stock-analysis.md) for inputs, thresholds and limitations.
 
+## Single-stock calibration
+
+Open **单股校准** for US:MU in USD. The default **正式研究** workspace lists receipts
+in `data/research.sqlite3`. To use a different trusted database, set
+`STOCKLAB_CALIBRATION_DB` to its absolute path when starting FastAPI. This setting
+applies only to calibration. Keep the server on loopback.
+
+1. Install `requirements-calendar.txt` and follow [admit-mu](research-data-admission.md)
+   in the CLI. Save the returned SHA-256 separately. The web app cannot collect,
+   upload, import or admit prices. A regular CSV import is insufficient.
+2. Select the matching source, dates and action policy. Paste your saved 64-character
+   digest. The list checks receipt integrity only. Each run uses the CLI engine to
+   verify all three original files and the entire SQLite batch again, including days
+   outside the chosen window. A missing or changed input stops the run.
+3. Review the trailing window (756–3500 sessions for formal research), training,
+   test and final holdout sizes. The last day is fixed. The engine needs 249 warm-up
+   sessions, one training window, at least two test windows and the holdout.
+   Raw mode blocks in-window actions. For dividends or splits use a separately
+   admitted total-return batch with timed evidence. Signals use the total-return
+   index, fills and valuation use raw closes.
+4. Choose the training objective, RSI, exposure limits, reduction factors and
+   simulated costs. The cap applies to the trend rules. Compare the seven
+   candidates with the fixed-weight benchmark in the final holdout or a selected
+   walk-forward fold. Reusing the holdout for tuning introduces selection bias.
+5. Download the complete JSON, Markdown summary or standalone HTML from that same
+   run. Changing inputs or switching modes clears the result. Use the CLI if you
+   also need the frozen snapshot. The run is synchronous and stays offline.
+
+**合成演示** creates fictional prices and weekdays in memory. It cannot accept
+a source, admission or action policy. Its downloads carry the SYNTHETIC label.
+Neither mode evaluates historical fundamentals or sends orders.
+
 ## Install and run
 
 \`\`\`bash
@@ -76,6 +108,13 @@ FastAPI serves frontend/dist when the build exists.
   `facts`, `current_weight_pct` and `max_weight_pct`. Online mode requires a loopback host,
   a matching browser origin, the server switch, and `X-StockLab-Quotes: once`. Custom
   sources and facts apply only to local data. Tiger Paper files are CLI-only.
+- GET /api/calibration/admissions — read-only batch summaries and invalid receipt count.
+  No original paths or price series are returned.
+- POST /api/calibration/run — send `{"mode":"synthetic"}` or `{"mode":"formal",
+  "source":"mu-tiingo-eod","admission":"<saved SHA-256>","corporate_actions":"total-return"}`.
+  Window lengths and RSI period are integers. Costs, capital, ratios and the RSI threshold
+  use decimal strings. The response includes `report`, `markdown` and `html`. There is
+  no endpoint that accepts a client-supplied calibration result for export.
 - GET /api/strategies — built-in strategy catalog and parameter metadata.
 - GET /api/demo/inputs — bundled synthetic snapshot and evaluation config.
 - GET /api/demo/evaluation — run the bundled synthetic evaluation.
@@ -91,17 +130,22 @@ Web Console verification GitHub Actions workflow.
 Use Node 22 and the optional Python environment above. From the repository root:
 
 ```bash
+python -m pip install -r requirements-calendar.txt
+python -m unittest discover -s tests -p 'test_web*.py' -v
 cd frontend
 npm ci
 npm audit
 npm run build
 npx playwright install --only-shell chromium
+npx playwright install webkit
 npm test
 ```
 
 If you already have Chromium, set `CHROMIUM_PATH` to its executable and skip the
 browser download. Playwright starts a temporary FastAPI server on 127.0.0.1:18763
-and tests the built files with the bundled synthetic inputs. Rebuild after editing.
+and tests the built files with synthetic inputs. Its server creates a temporary
+SQLite database with fictional raw and total-return receipts, six dividends and
+one split for the total-return case. It uses the XNYS calendar offline. Rebuild after editing.
 The overview and empty editor should load under 300 kB of minified JavaScript.
 The first non-empty holdout loads the Chart.js line chart on demand. Keep the combined
 additional JavaScript below 200 kB and each individual file below 500 kB. The overview,
