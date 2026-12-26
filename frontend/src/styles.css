@@ -12,3 +12,6 @@
   .sidebar .nav-item,.sidebar .nav-item.active{font-size:12px;gap:5px;margin:0;height:36px}
   .sidebar .nav-item svg{width:15px}.topbar{height:48px}
 }
+@media(max-width:560px){
+  .sidebar .nav-item,.sidebar .nav-item.active{flex-direction:column;height:50px;gap:4px;white-space:nowrap}
+}

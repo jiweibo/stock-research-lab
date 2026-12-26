@@ -1,14 +1,18 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import type { HoldoutResults } from "./HoldoutChart";
+import DeferredChart from "./DeferredChart";
 import {
-  Activity, ArrowDownToLine, ArrowRight, BarChart3, CheckCircle2, ChevronDown,
+  SlidersHorizontal, Activity, ArrowDownToLine, ArrowRight, BarChart3, CheckCircle2, ChevronDown,
   CircleHelp, Clock3, Database, FileJson2, FlaskConical, LayoutDashboard,
   LockKeyhole, Play, RefreshCw, ShieldCheck, TrendingUp, Upload, WalletCards, XCircle,
 } from "lucide-react";
 
 const StockAnalysis = lazy(() => import("./StockAnalysis").catch(() => ({
   default: () => <div className="alert-error" role="alert">单股页面加载失败，请刷新后重试。</div>,
+})));
+
+const Calibration = lazy(() => import("./Calibration").catch(() => ({
+  default: () => <div className="alert-error" role="alert">校准页面加载失败，请刷新后重试。</div>,
 })));
 
 type Strategy = {
@@ -42,7 +46,7 @@ function num(value: unknown, digits = 2) {
 function shortHash(value?: string) { return value ? value.slice(0, 12) + "…" : "—"; }
 
 export default function App() {
-  const [page, setPage] = useState<"overview" | "strategy" | "stock">("overview");
+  const [page, setPage] = useState<"overview" | "strategy" | "stock" | "calibration">("overview");
   const [health, setHealth] = useState<any>(null);
   const [overview, setOverview] = useState<any>(null);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
@@ -141,6 +145,7 @@ export default function App() {
         <button className={"nav-item " + (page === "overview" ? "active" : "")} onClick={() => setPage("overview")}><LayoutDashboard size={17} />研究总览</button>
         <button className={"nav-item " + (page === "strategy" ? "active" : "")} onClick={() => setPage("strategy")}><FlaskConical size={17} />策略研究</button>
         <button title="单股分析" className={"nav-item " + (page === "stock" ? "active" : "")} onClick={() => setPage("stock")}><TrendingUp size={17} />单股分析</button>
+        <button title="单股校准" className={"nav-item " + (page === "calibration" ? "active" : "")} onClick={() => setPage("calibration")}><SlidersHorizontal size={17} />单股校准</button>
         <div className="workspace-label nav-spacer">TRADING</div>
         <div className="nav-disabled"><WalletCards size={17} /><span>组合管理</span><small>后续版本</small></div>
         <div className="nav-disabled"><BarChart3 size={17} /><span>模拟交易</span><small>后续版本</small></div>
@@ -152,13 +157,17 @@ export default function App() {
 
       <main className="main-content">
         <header className="topbar">
-          <div className="breadcrumb">Stock Research Lab <span>/</span> {page === "overview" ? "研究总览" : page === "stock" ? "单股分析" : "策略研究"}</div>
+          <div className="breadcrumb">Stock Research Lab <span>/</span> {page === "overview" ? "研究总览" : page === "stock" ? "单股分析" : page === "calibration" ? "单股校准" : "策略研究"}</div>
           <div className="topbar-right"><span className="local-pill"><span className="status-dot" /> LOCAL INSTANCE</span><button className="icon-button" title="刷新状态" onClick={() => window.location.reload()}><RefreshCw size={16} /></button></div>
         </header>
 
         {error && <div className="alert-error"><XCircle size={17} /><span>{error}</span><button onClick={() => setError("")}>关闭</button></div>}
 
-        {page === "stock" ? (
+        {page === "calibration" ? (
+          <Suspense fallback={<div className="page-wrap" role="status">正在打开单股校准…</div>}>
+            <Calibration />
+          </Suspense>
+        ) : page === "stock" ? (
           <Suspense fallback={<div className="page-wrap" role="status">正在打开单股分析…</div>}>
             <StockAnalysis onlineEnabled={overview?.market_data_network_access === true} />
           </Suspense>
@@ -234,27 +243,6 @@ export default function App() {
       </main>
     </div>
   );
-}
-
-function DeferredChart({ results }: { results: HoldoutResults }) {
-  const [module, setModule] = useState<typeof import("./HoldoutChart") | null>();
-
-  useEffect(() => {
-    let active = true;
-    import("./HoldoutChart")
-      .catch(() => null)
-      .then((loaded) => { if (active) setModule(loaded); });
-    return () => { active = false; };
-  }, []);
-
-  if (module === undefined) {
-    return <div className="chart-message" role="status">正在加载收益曲线…</div>;
-  }
-  if (module === null) {
-    return <div className="chart-message" role="alert">图表加载失败。仍可查看下方指标或导出 HTML 报告。</div>;
-  }
-  const Chart = module.default;
-  return <Chart results={results} />;
 }
 
 function Stat({ icon, label, value, note, tone = "blue" }: { icon: ReactNode; label: string; value: string; note: string; tone?: string }) {

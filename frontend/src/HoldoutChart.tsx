@@ -42,7 +42,7 @@ function drawChart(canvas: HTMLCanvasElement, results: HoldoutResults) {
         },
       },
       scales: {
-        x: { ticks: { color: "#8291a8", maxRotation: 0 }, grid: { display: false } },
+        x: { ticks: { color: "#8291a8", maxRotation: 0, autoSkipPadding: 16 }, grid: { display: false } },
         y: {
           ticks: { color: "#8291a8", maxTicksLimit: 7, callback: (value) => value + "%" },
           grid: { color: "#202d40" },
@@ -76,7 +76,7 @@ export default function HoldoutChart({ results }: { results: HoldoutResults }) {
 
   return (
     <div style={{ height: 300, position: "relative" }}>
-      <canvas ref={canvas} hidden={failed} role="img" aria-label="各策略与固定权重基准的最终样本外累计净收益曲线" />
+      <canvas ref={canvas} hidden={failed} role="img" aria-label="各策略与固定权重基准的样本外累计净收益曲线" />
       {failed && <div className="chart-message" role="alert">图表绘制失败。仍可查看下方指标或导出 HTML 报告。</div>}
     </div>
   );

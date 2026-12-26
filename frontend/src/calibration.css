@@ -1,0 +1,37 @@
+.calibration { font-size:12px; font-variant-numeric:tabular-nums; color-scheme:dark }
+.calibration p,.cal-action { color:#a1b1c6; line-height:1.7; font-size:12px; margin:10px 0 0; overflow-wrap:anywhere }
+.calibration h3 { font-size:14px; margin:0 }
+.calibration .market-tabs button { font-size:12px; white-space:nowrap; padding:9px 14px }
+.cal-setup { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; min-inline-size:0; padding:0; margin:0; border:0 }
+.calibration .panel { min-width:0 }
+.calibration .panel-heading { margin-bottom:10px; min-height:31px; flex-wrap:wrap; gap:10px }
+.calibration label { display:block; margin:10px 0 0; color:#b0bfd2 }
+.cal-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 12px }
+.calibration input,.calibration select { display:block; font:inherit; color:#e3edf7; background:#0c1625; border:1px solid #324660; border-radius:6px; padding:8px; width:100%; min-width:0; margin-top:5px }
+.calibration :focus-visible { outline:2px solid #5cd5b6; outline-offset:2px }
+.calibration summary { cursor:pointer; color:#74cdb8; margin-top:14px }
+.calibration .cal-warning { color:#f7c26d }
+.calibration .positive { color:#55d0a9 }
+.cal-action,.cal-exports { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
+.cal-action { justify-content:space-between; margin:15px 0 }
+.calibration .alert-error { max-width:none; font-size:12px }
+.cal-results { border-top:1px solid #2b3e55; padding-top:22px; margin-top:20px }
+.cal-results .panel-heading select { width:auto; max-width:100% }
+.cal-results .result-header { flex-wrap:wrap }
+.cal-results .eyebrow { overflow-wrap:anywhere; font-size:11px }
+.cal-hashes summary { margin:0 }
+.cal-hashes code { color:#adc8dd }
+.cal-results table { font-size:12px; text-align:right; margin-top:14px }
+.cal-results th { text-align:right; color:#a4b6cf }
+.cal-results :is(th,td):first-child { text-align:left; position:sticky; left:0; background:#142236 }
+@media(max-width:1160px) {
+  .cal-setup { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .cal-setup .panel:first-child { grid-column:1/-1 }
+}
+@media(max-width:720px) {
+  .cal-setup { grid-template-columns:minmax(0,1fr) }
+  .cal-action button { width:100% }
+  .cal-exports button { padding:0 8px }
+  .cal-results .panel { padding:12px }
+  .calibration input,.calibration select { font-size:16px }
+}

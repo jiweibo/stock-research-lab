@@ -23,9 +23,9 @@ jobs:
         with:
           node-version: '22'
       - name: Install optional Web API dependencies
-        run: python -m pip install -r requirements-web.txt
+        run: python -m pip install -r requirements-web.txt -r requirements-calendar.txt
       - name: Run Web API contract tests
-        run: python -m unittest discover -s tests -p 'test_web_api.py' -v
+        run: python -m unittest discover -s tests -p 'test_web*.py' -v
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
       - name: Audit production dependencies
